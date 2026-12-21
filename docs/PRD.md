@@ -1,4 +1,4 @@
-# PRD - HyprVibranium
+# PRD - Hypranium
 
 - Date: 2026-12-21
 - Owner: Emilio (emilegend450)
@@ -124,7 +124,7 @@ Keep hypruse's CLI verbs and their exit-code contract.
 
 ## 8. Activity indicator (live desktop only)
 
-- The server writes state to `$XDG_RUNTIME_DIR/hyprvibranium/state.json`:
+- The server writes state to `$XDG_RUNTIME_DIR/hypranium/state.json`:
   `{"mode": "live|nested", "state": "idle|observing|controlling|waiting", "tool": "...", "since": "..."}`
 - Waybar custom module (`custom/ultron`) reads it: hidden when idle; blue dot + `ULTRA` when observing; orange when controlling; amber when waiting on the human.
 - Nested sessions write no indicator - the human isn't looking at them.

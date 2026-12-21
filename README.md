@@ -1,4 +1,4 @@
-# HyprVibranium
+# Hypranium
 
 Computer use for AI agents on Hyprland - one repo, deeply integrated, no GNOME, no portals.
 
