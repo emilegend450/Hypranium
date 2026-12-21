@@ -1,0 +1,66 @@
+[project]
+name = "hypranium"
+version = "0.1.0"
+description = "Computer use for Hyprland: semantic desktop state over IPC plus vision and native Wayland input, in one MCP server"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Emilio (emilegend450)" }]
+keywords = ["hyprland", "mcp", "wayland", "computer-use", "automation", "ai-agents", "claude"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Desktop Environment :: Window Managers",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = ["mcp>=1.21.1,<3"]
+
+[project.urls]
+Homepage = "https://github.com/emilegend450/Hypranium"
+
+[project.scripts]
+hypranium = "hypranium.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hypranium"]
+
+# the Agent Skill ships inside the package, so `hypranium skill install` always
+# describes the verbs the installed binary has
+[tool.hatch.build.targets.wheel.force-include]
+"skills/hypranium" = "hypranium/skill"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src/hypranium", "/skills/hypranium", "/tests", "/server.json",
+    "/README.md", "/LICENSE", "/THIRD_PARTY_NOTICES.md",
+    # the tests read these, and downstream packages run the tests from the sdist (#14)
+    "/uv.lock", "/waybar/hypranium-status.sh",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "e2e: needs a live Hyprland session",
+    "background: drives apps on the agent's workspaces in a live session",
+]
+addopts = "-m 'not e2e and not background'"

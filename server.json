@@ -1,0 +1,83 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.emilegend450/hypranium",
+  "title": "Hypranium",
+  "description": "Computer use for Hyprland: semantic desktop state over IPC, plus vision and native input",
+  "version": "0.1.0",
+  "websiteUrl": "https://github.com/emilegend450/Hypranium#readme",
+  "repository": {
+    "url": "https://github.com/emilegend450/Hypranium",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "hypranium",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "HYPRANIUM_SCREENSHOT_MODE",
+          "description": "How captures are returned: 'image' (the default) returns the image inline, for clients that show MCP images to the model (Claude Code, Claude Desktop, Codex); 'file' writes it to XDG_RUNTIME_DIR and returns the path, for a client that can read files but does not show MCP images.",
+          "default": "image",
+          "choices": ["file", "image"]
+        },
+        {
+          "name": "HYPRANIUM_READONLY",
+          "description": "Set to 1 to expose only the observation tools (desktop_state, screen_shot, screen_zoom, ui_tree, marks, binds, ui_wait). The agent can see and narrate but cannot click, type, or launch.",
+          "default": "0"
+        },
+        {
+          "name": "HYPRANIUM_CONFINE",
+          "description": "Restrict input to a scope of windows and refuse everything outside it: 'launched' (only windows hypranium opened this session), 'class:firefox,kitty', or 'workspace:3,special:notes'. Unset means no confinement.",
+          "placeholder": "launched"
+        },
+        {
+          "name": "HYPRANIUM_AUTH_GUARD",
+          "description": "Refuse to click or type into system authentication dialogs (polkit, keyring prompts). On by default; 'strict' also refuses password fields in ordinary windows; 0 disables it.",
+          "default": "1",
+          "choices": ["1", "strict", "0"]
+        },
+        {
+          "name": "HYPRANIUM_STRICT",
+          "description": "Set to 1 to refuse to act when the cursor or focused window moved since hypranium's last action, so the agent must re-read the desktop before retrying.",
+          "default": "0"
+        },
+        {
+          "name": "HYPRANIUM_MARK",
+          "description": "Set to 1 to make the agent's presence legible: tag every window it opens 'hypranium-owned' and flash an on-screen notice when it opens a window or captures the screen.",
+          "default": "0"
+        },
+        {
+          "name": "HYPRANIUM_CLIPBOARD",
+          "description": "Set to 1 to register the opt-in clipboard tool (never in read-only mode). Off by default because clipboards hold passwords.",
+          "default": "0"
+        },
+        {
+          "name": "HYPRANIUM_JOURNAL",
+          "description": "Record every tool call, refusals included, as one NDJSON line: 1 writes to XDG_STATE_HOME/hypranium/journal.ndjson, or give a path. Read it back with 'hypranium journal'. Off by default.",
+          "default": "0"
+        },
+        {
+          "name": "HYPRANIUM_JOURNAL_MAX_BYTES",
+          "description": "Rotate the journal once it reaches this size, keeping one previous generation alongside it. Set 0 to never rotate.",
+          "default": "8388608"
+        },
+        {
+          "name": "HYPRANIUM_JOURNAL_TEXT",
+          "description": "Set to 1 to record typed and copied text in the journal verbatim instead of as a length plus digest. Off by default because keystrokes are passwords; needed only to replay typing.",
+          "default": "0"
+        },
+        {
+          "name": "HYPRANIUM_DRYRUN",
+          "description": "Set to 1 for a rehearsal: every acting tool validates its arguments and runs every trust guard, then reports what it would have done and delivers no input.",
+          "default": "0"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "hypranium",
+  "description": "Computer use for Hyprland: the hypranium MCP server and its agent skill, as one Claude Code plugin",
+  "owner": {
+    "name": "Emilio",
+    "url": "https://github.com/emilegend450"
+  },
+  "plugins": [
+    {
+      "name": "hypranium",
+      "source": "./",
+      "description": "Sees and drives the live Hyprland desktop: window tree over IPC, screenshots and zoom, clicks on controls by name, pointer and keyboard, plus the skill that teaches the desktop-first workflow",
+      "category": "automation",
+      "tags": [
+        "hyprland",
+        "wayland",
+        "computer-use",
+        "desktop"
+      ]
+    }
+  ],
+  "version": null
+}
