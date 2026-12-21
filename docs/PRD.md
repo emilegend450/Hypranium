@@ -2,6 +2,7 @@
 
 - Date: 2026-12-21
 - Owner: Emilio (emilegend450)
+- Checkout: `~/hypranium` (private: github.com/emilegend450/Hypranium)
 - Build session: OpenCode - main session is the orchestrator (see §11)
 - Status: draft, approved decisions from the brainstorm are baked in; naming and indicator details are proposals to refine in M1
 
