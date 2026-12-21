@@ -19,6 +19,14 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from hypranium import env
+
+
+def mode() -> str:
+    """This process's session: 'nested' (an agent-owned desktop, PRD section
+    6) or 'live' (attached to the human's). Live unless told otherwise."""
+    return "nested" if env.get("SESSION", "live").strip().lower() == "nested" else "live"
+
 
 def _runtime_dir() -> Path:
     return Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")

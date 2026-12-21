@@ -278,7 +278,7 @@ def test_the_ui_schema_and_the_cli_offer_offset():
     from hypranium import verbs
 
     tools = {t.name: t for t in asyncio.run(srv.build_app().list_tools())}
-    schema = tools["ui"].model_dump(by_alias=True)["inputSchema"]
+    schema = tools["ui_tree"].model_dump(by_alias=True)["inputSchema"]
     assert schema["properties"]["offset"]["default"] == 0
     ns = verbs.build_parser().parse_args(["ui", "--offset", "60"])
     assert verbs.normalize("ui", ns)[0] == {"offset": 60}

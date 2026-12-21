@@ -6,8 +6,10 @@ import pytest
 
 from hypranium import server as srv
 
-OBSERVE = {"desktop", "screenshot", "zoom", "ui", "marks", "binds", "wait_for"}
-ACT = {"pointer", "keyboard", "click_ui", "hypr", "launch", "use_bind", "sequence"}
+OBSERVE = {"desktop_state", "screen_shot", "screen_zoom", "ui_tree", "marks", "binds",
+           "ui_wait", "health_check"}
+ACT = {"pointer_act", "key_act", "ui_act", "window_act", "workspace_act", "app_launch",
+       "use_bind", "sequence"}
 
 
 def _tool_names(module):
@@ -48,7 +50,7 @@ def test_both_instruction_sets_separate_listed_layers_from_visible(reloaded):
     # not, so neither instruction set may let presence read as visibility
     phrases = {
         "1": "not one you can see",
-        None: "layer may be dormant, so `screenshot` when visibility matters",
+        None: "layer may be dormant, so `screen_shot` when visibility matters",
     }
     for value, phrase in phrases.items():
         text = " ".join((reloaded(value).mcp.instructions or "").split())
@@ -66,18 +68,18 @@ def test_env_value_parsing(reloaded, value, expect_readonly):
 
 def test_clipboard_is_double_gated(reloaded, monkeypatch):
     # absent by default, present with the opt-in flag, never in read-only
-    assert "clipboard" not in _tool_names(reloaded(None))
+    assert "clipboard_io" not in _tool_names(reloaded(None))
     monkeypatch.setenv("HYPRANIUM_CLIPBOARD", "1")
-    assert "clipboard" in _tool_names(reloaded(None))
+    assert "clipboard_io" in _tool_names(reloaded(None))
     assert _tool_names(reloaded("1")) == OBSERVE
     monkeypatch.delenv("HYPRANIUM_CLIPBOARD")
-    assert "clipboard" not in _tool_names(reloaded(None))
+    assert "clipboard_io" not in _tool_names(reloaded(None))
 
 
-# every acting tool name, as a word (so "hypranium"/"Hyprland" do not match
-# "hypr", and "launchers" does not match "launch")
+# every acting tool name, as a word (so "launchers" does not match "app_launch")
 _ACT_REF = re.compile(
-    r"\b(pointer|keyboard|click_ui|hypr|launch|use_bind|sequence|clipboard)\b"
+    r"\b(pointer_act|key_act|ui_act|window_act|workspace_act|app_launch|use_bind|sequence"
+    r"|clipboard_io)\b"
 )
 
 
@@ -113,16 +115,16 @@ def test_readonly_marks_hint_does_not_advertise_click_ui(reloaded, monkeypatch):
     monkeypatch.setattr(module, "_draw_marks", lambda *a: None)  # legend-only path
     out = module.marks(window="0xa")
     legend_json = out[-1].text
-    assert "click_ui" not in legend_json
+    assert "ui_act" not in legend_json
 
 
 def test_full_mode_docstrings_still_reference_acting_tools(reloaded):
     # the read-only rewrite must not bleed into the default surface
     module = reloaded(None)
     tools = {t.name: t.description for t in asyncio.run(module.mcp.list_tools())}
-    assert "click_ui" in tools["ui"]
+    assert "ui_act" in tools["ui_tree"]
     assert "use_bind" in tools["binds"]
-    assert "click_ui(mark=N)" in tools["marks"]
+    assert "ui_act(mark=N)" in tools["marks"]
 
 
 def test_every_tool_declares_a_title_and_whether_it_acts(reloaded, monkeypatch):
@@ -131,7 +133,7 @@ def test_every_tool_declares_a_title_and_whether_it_acts(reloaded, monkeypatch):
     # acting one must not claim to be harmless
     monkeypatch.setenv("HYPRANIUM_CLIPBOARD", "1")
     tools = asyncio.run(reloaded(None).mcp.list_tools())
-    assert {t.name for t in tools} == OBSERVE | ACT | {"clipboard"}
+    assert {t.name for t in tools} == OBSERVE | ACT | {"clipboard_io"}
     for t in tools:
         assert t.annotations is not None, t.name
         a = t.annotations.model_dump(by_alias=True)  # the wire names, in mcp 1 and 2
@@ -146,7 +148,8 @@ def test_the_acting_tools_explain_background_mode(reloaded, monkeypatch):
     monkeypatch.delenv("HYPRANIUM_BACKGROUND", raising=False)
     module = reloaded(None)
     tools = {t.name: t.description for t in asyncio.run(module.mcp.list_tools())}
-    for name in ("click_ui", "keyboard", "pointer", "launch", "sequence", "hypr", "use_bind"):
+    for name in ("ui_act", "key_act", "pointer_act", "app_launch", "sequence", "window_act",
+                 "workspace_act", "use_bind"):
         assert "background" in tools[name].lower(), name
     assert "on an agent workspace (" in " ".join(module.mcp.instructions.split())
 

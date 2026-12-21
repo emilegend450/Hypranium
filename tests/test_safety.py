@@ -7,7 +7,7 @@ from hypranium import safety
 def test_beacon_lifecycle(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     safety.init()
-    path = tmp_path / "hypranium" / "state.json"
+    path = tmp_path / "hypranium" / "beacon.json"
     state = json.loads(path.read_text())
     assert state["pid"] == os.getpid()
     assert state["started"] > 0
@@ -25,7 +25,7 @@ def test_touch_without_init_is_noop(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     safety.shutdown()  # ensure clean module state
     safety.touch("anything")
-    assert not (tmp_path / "hypranium" / "state.json").exists()
+    assert not (tmp_path / "hypranium" / "beacon.json").exists()
 
 
 def test_touch_sanitizes_agent_controlled_action(tmp_path, monkeypatch):
@@ -35,13 +35,13 @@ def test_touch_sanitizes_agent_controlled_action(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     safety.init()
     safety.touch('x","class":"idle","text":"')
-    state = json.loads((tmp_path / "hypranium" / "state.json").read_text())
+    state = json.loads((tmp_path / "hypranium" / "beacon.json").read_text())
     assert state["last_action"] == "xclass:idletext:"
     safety.touch("a" * 200)
-    state = json.loads((tmp_path / "hypranium" / "state.json").read_text())
+    state = json.loads((tmp_path / "hypranium" / "beacon.json").read_text())
     assert len(state["last_action"]) == 64
     safety.touch("pointer:click")  # the legitimate vocabulary passes untouched
-    state = json.loads((tmp_path / "hypranium" / "state.json").read_text())
+    state = json.loads((tmp_path / "hypranium" / "beacon.json").read_text())
     assert state["last_action"] == "pointer:click"
     safety.shutdown()
 

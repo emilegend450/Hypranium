@@ -1133,7 +1133,7 @@ def test_the_schema_offers_down_up_triple_and_mods():
     app = srv.build_app()
     tools = {t.name: t.model_dump(by_alias=True)["inputSchema"]
              for t in asyncio.run(app.list_tools())}
-    props = tools["pointer"]["properties"]
+    props = tools["pointer_act"]["properties"]
     assert {"down", "up"} <= set(props["action"]["enum"])
     assert props["triple"]["type"] == "boolean"
     assert props["mods"]["type"] == "string"

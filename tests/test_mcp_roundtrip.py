@@ -64,7 +64,7 @@ def call(tool: str, args: dict, mode: str, env: dict | None = None):
 
 @needs_hyprland
 def test_desktop_roundtrip():
-    result = call("desktop", {}, "file")
+    result = call("desktop_state", {}, "file")
     assert not wire(result, "isError")
     texts = [c.text for c in result.content if isinstance(c, TextContent)]
     # one copy: one compact text block and no structuredContent beside it
@@ -94,7 +94,7 @@ JPEG_MAGIC = b"\xff\xd8\xff"
 @needs_hyprland
 def test_screenshot_roundtrip_file_mode():
     # default is fast JPEG
-    result = call("screenshot", {}, "file")
+    result = call("screen_shot", {}, "file")
     assert not wire(result, "isError"), result.content
     texts = [c.text for c in result.content if isinstance(c, TextContent)]
     assert any("screenshot saved" in t for t in texts)
@@ -106,7 +106,7 @@ def test_screenshot_roundtrip_file_mode():
 @needs_hyprland
 def test_screenshot_roundtrip_lossless_file_mode():
     # lossless=true opts back into PNG
-    result = call("screenshot", {"lossless": True}, "file")
+    result = call("screen_shot", {"lossless": True}, "file")
     assert not wire(result, "isError"), result.content
     texts = [c.text for c in result.content if isinstance(c, TextContent)]
     path = texts[0].split()[-1]
@@ -116,7 +116,7 @@ def test_screenshot_roundtrip_lossless_file_mode():
 
 @needs_hyprland
 def test_screenshot_roundtrip_image_mode():
-    result = call("screenshot", {}, "image")
+    result = call("screen_shot", {}, "image")
     assert not wire(result, "isError"), result.content
     images = [c for c in result.content if isinstance(c, ImageContent)]
     assert images, f"no ImageContent in {[type(c).__name__ for c in result.content]}"
@@ -130,7 +130,7 @@ def test_screenshot_roundtrip_image_mode():
 
 @needs_hyprland
 def test_zoom_roundtrip_file_mode():
-    result = call("zoom", {"x": 400, "y": 300}, "file")
+    result = call("screen_zoom", {"x": 400, "y": 300}, "file")
     assert not wire(result, "isError"), result.content
     texts = [c.text for c in result.content if isinstance(c, TextContent)]
     meta = json.loads(texts[-1])
@@ -183,7 +183,7 @@ def test_ui_roundtrip_reads_a11y_tree():
         # not-yet-registered fallback is a single non-JSON string)
         elements = []
         for _ in range(20):
-            result = call("ui", {"window": win["address"]}, "file")
+            result = call("ui_tree", {"window": win["address"]}, "file")
             assert not wire(result, "isError"), result.content
             texts = [c.text for c in result.content if isinstance(c, TextContent)]
             assert len(texts) == 1, texts

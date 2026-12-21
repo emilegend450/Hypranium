@@ -57,10 +57,10 @@ def test_instructions_open_with_what_an_agent_searches_for(reload_with):
 
 def test_the_rules_that_used_to_fall_off_the_end_arrive(reload_with):
     auto = " ".join(reload_with({})._instructions.split())  # a phrase may wrap
-    assert "read its state with `ui`" in auto
+    assert "read its state with `ui_tree`" in auto
     assert "background=false takes over the human's screen" in auto
     assert "A refusal says why" in auto
-    assert "check them with `ui`" in auto
+    assert "check them with `ui_tree`" in auto
     guarantee = " ".join(reload_with({"HYPRANIUM_BACKGROUND": "1"})._instructions.split())
     assert "GUARANTEED" in guarantee
     assert "Read a hidden window's" in guarantee

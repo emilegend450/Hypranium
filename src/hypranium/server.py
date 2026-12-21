@@ -1,8 +1,8 @@
 """hypranium MCP server, computer use for Hyprland.
 
-Design: semantic-first. An agent should read `desktop` and act through
-`hypr`/`launch` (IPC, milliseconds, deterministic) and reach for
-`screenshot` + `pointer`/`keyboard` only to work *inside* application
+Design: semantic-first. An agent should read `desktop_state` and act through
+`window_act`, `workspace_act`/`app_launch` (IPC, milliseconds, deterministic) and reach for
+`screen_shot` + `pointer_act`/`key_act` only to work *inside* application
 windows. All coordinates are Hyprland's global logical layout pixels,
 the same space cursorpos, window `at`, and movecursor use.
 """
@@ -34,6 +34,7 @@ from hypranium import (
     env,
     events,
     hyprctl,
+    indicator,
     journal,
     keymap,
     safety,
@@ -69,63 +70,62 @@ hypranium: computer use on the live Hyprland desktop. See windows,
 workspaces and screenshots, click app controls by name, type, launch
 apps and run the owner's keybinds.
 
-Start with `desktop` (windows, workspaces, layers) and do window or
-workspace work with `hypr` and `launch`: IPC, instant and exact.
+Start with `desktop_state` (windows, workspaces, layers) and do window or
+workspace work with `window_act`/`workspace_act` and `app_launch`: IPC, exact.
 Launchers, bars, popups and on-screen keyboards are layers, not
-windows; a listed layer may be dormant, so `screenshot` when visibility
-matters. To click a control in an app, call `click_ui` first: it finds
+windows; a listed layer may be dormant, so `screen_shot` when visibility
+matters. To click a control in an app, call `ui_act` first: it finds
 it in the accessibility tree and clicks it in one call; value= or text=
-sets a slider, spin button or whole text field. `ui` lists controls
+sets a slider, spin button or whole text field. `ui_tree` lists controls
 with their current values (in a browser, the page only); `marks` shows
-a numbered screenshot, then `click_ui(mark=N)`. When an app exposes no
+a numbered screenshot, then `ui_act(mark=N)`. When an app exposes no
 tree (terminals, canvas UIs, Chrome or Electron without a flag), use
-`screenshot`, `zoom` and `pointer`.
+`screen_shot`, `screen_zoom` and `pointer_act`.
 
 Acting tools take then='desktop'|'ui'|'screenshot' to return the result
-in the same call. `use_bind` runs a keybind from `binds`, except one
-marked `lua` (every bind on Hyprland 0.57+); `keyboard` never runs a
-compositor bind, so it is for app shortcuts. Block on `wait_for`
+inline. `use_bind` runs a keybind from `binds`, except one
+marked `lua` (every bind on Hyprland 0.57+); `key_act` never runs a
+compositor bind, so it is for app shortcuts. Block on `ui_wait`
 instead of sleeping (event='ui': a control); an event since your last
 action counts. `sequence` checks all steps, runs them in one call,
 stops on a structural desktop change and says how far delivery got. It
 misses a bare focus change, so give keyboard steps window=.
 
-Coordinates are global logical pixels; for a point read off an image,
-pass shot= with image pixels to `pointer` or `zoom` (zoom in on a small
-target first and click from the zoom's shot).
+Coordinates: global logical pixels; for a point read off an image,
+pass shot= and image pixels to `pointer_act` or `screen_zoom` (zoom in first).
 
-A refusal says why and what to do instead: follow it rather than
-retrying unchanged. The human shares the cursor and keyboard: finish
-what you start, and pass keyboard(window=<address>) so keys never land
-in the wrong window."""
+A refusal says why and what to do instead: follow it, do not retry
+unchanged. The human shares the cursor and keyboard: finish
+what you start, and pass key_act(window=...) so keys never land in the
+wrong window."""
 
 BACKGROUND_AUTO = """
 Background mode is automatic. An action on the window the human is in
 runs on their screen. An action on any other window runs in the
 background and leaves their cursor, focus and workspace alone:
-`click_ui` presses the control through accessibility,
-keyboard(window=...) types into that window alone, and `launch` with no
+`ui_act` presses the control through accessibility,
+key_act(window=...) types into that window alone, and `app_launch` with no
 workspace opens the app on an agent workspace ({workspaces}). Each
 result says which method ran; a WARNING means the human's focus moved,
 so stop and tell them. A pressed button or sent keys carry no value to
-read back: check them with `ui`. In the background the pointer only
-scrolls (window=), so press with `click_ui`. A hidden window's screenshot
-can be stale: read its state with `ui`. background=false takes over the
+read back: check them with `ui_tree`. In the background the pointer only
+scrolls (window=), so press with `ui_act`. A hidden window's screenshot
+can be stale: read its state with `ui_tree`. background=false takes over the
 human's screen, so pass it only when they expect it."""
 
 BACKGROUND_GUARANTEE = """
 Background mode is GUARANTEED (HYPRANIUM_BACKGROUND=1): work only on
 windows on the agent workspaces ({workspaces}), and never move the
-human's cursor, focus or workspace. `launch` opens apps there,
-`click_ui` presses through accessibility, and `keyboard` needs window=.
+human's cursor, focus or workspace. `app_launch` opens apps there,
+`ui_act` presses through accessibility, and `key_act` needs window=.
 Refused even with background=false: the pointer (a scroll with window=
-works), use_bind, and hypr workspace, focus_window, fullscreen,
+works), use_bind, and workspace_act workspace, window_act focus_window, fullscreen,
 maximize, toggle_pin, toggle_special and toggle_floating with no
-target. `launch` runs its command as given: never launch one that
+target. `app_launch` runs its command as given: never launch one that
 drives the desktop. A running app (a browser) opens on the human's
 screen first: start a separate instance. A WARNING means the human's
 focus moved: stop and tell them. Read a hidden window's state with
-`ui`, not a screenshot. If something cannot be done, ask the human."""
+`ui_tree`, not a screenshot. If something cannot be done, ask the human."""
 
 BACKGROUND_OFF = """
 Background mode is off for this session (HYPRANIUM_BACKGROUND=0): every
@@ -155,23 +155,23 @@ surface. hypranium cannot move the cursor, type, press keys, run
 programs, or rearrange anything in this mode; the human at the desk
 drives, hypranium watches and reports.
 
-Workflow: call `desktop` first for the semantic state: monitors,
+Workflow: call `desktop_state` first for the semantic state: monitors,
 workspaces, windows (address, class, title, `at` + `size` in global
 coords), the active window, cursor, and `layers` (launchers, bars,
 notification popups, and on-screen keyboards are not windows and
 appear only there). A listed layer is one the compositor tracks, not one
 you can see: it may be transparent or dormant, so confirm with a
-`screenshot` rather than inferring visibility from presence. To read what
-an app shows, prefer `ui` (its accessibility tree: control names with
+`screen_shot` rather than inferring visibility from presence. To read what
+an app shows, prefer `ui_tree` (its accessibility tree: control names with
 CURRENT values, a few hundred exact tokens and no image) when the app
 exposes one; `marks` adds a numbered screenshot plus legend when you want
 to SEE the controls. Use
-`screenshot` (focused monitor, a window, or a region) and `zoom` (a
+`screen_shot` (focused monitor, a window, or a region) and `screen_zoom` (a
 native-resolution crop around a point) when the tree exposes nothing
 (terminals, canvas UIs, Electron/Chrome without a flag). `binds`
 lists the owner's own keybinds, useful for understanding their
 workflows. To notice a change (an app starting, a title updating, a
-layer appearing), block on `wait_for` instead of re-capturing in a
+layer appearing), block on `ui_wait` instead of re-capturing in a
 loop.
 
 Coordinates: one space everywhere, Hyprland global logical pixels
@@ -352,7 +352,7 @@ def _package(data: bytes, meta: dict[str, Any]) -> list[Any]:
 def _register_shot(meta: dict[str, Any], client: dict[str, Any] | None = None) -> None:
     """Give a capture its shot id: the server keeps how the image's pixels
     map to the desktop (shots), and the metadata names the id first, for
-    pointer(shot=) and zoom(shot=). `client` is the window a region
+    pointer_act(shot=) and screen_zoom(shot=). `client` is the window a region
     capture is of (a zoom with window=). A capture without the private
     `_shot` record (a test double) gets no id."""
     info = meta.pop("_shot", None)
@@ -410,7 +410,7 @@ def screenshot(
     """Capture the focused monitor, a window (`window`: "active" or an
     address, cheapest for one app) or a `region` "x,y,WxH". Returns the
     image (or a file path) and metadata led by its `shot` id: pass shot=
-    with x,y in this image's pixels to pointer or zoom, or map a pixel
+    with x,y in this image's pixels to pointer_act or screen_zoom, or map a pixel
     yourself, global = geometry[:2] + pixel / scale. A hidden or covered
     window is captured as itself (`source` "window"; without grim -T a
     shown one is cropped from the screen, `source` "screen", and a hidden
@@ -418,7 +418,7 @@ def screenshot(
     show how it last looked. Window captures are refused while the session
     is locked. `scale` 0.1-1.0 downscales (usually unset); `stable=true`
     waits up to 2 s for two matching frames; `lossless=true` gives PNG.
-    Before clicking a small control, `zoom` there."""
+    Before clicking a small control, `screen_zoom` there."""
     safety.touch("screenshot")
     if window:
         with contextlib.suppress(Exception):  # the capture says what is wrong with it
@@ -441,12 +441,12 @@ def zoom(
     lossless: bool = False,
     shot: str = "",
 ) -> list[Any]:
-    """Native-resolution capture around a point: screenshot, zoom at the
+    """Native-resolution capture around a point: screen_shot, screen_zoom at the
     target with `shot` (the screenshot's id) and x,y in its pixels, then
     click with the zoom's own shot id and x,y in the zoomed image's pixels.
     Without `shot`, x,y are global. `size` "WxH" (default 480x360) is
     clamped to the screen, or to `window`. The metadata echoes the global
-    `point`; `stable` and `lossless` work as in screenshot."""
+    `point`; `stable` and `lossless` work as in screen_shot."""
     safety.touch("zoom")
     client = None
     if shot:
@@ -543,7 +543,7 @@ _UNSURE = ("its accessibility tree cannot tell which window is {addr} (another w
            "{cls} could match it, or its accessibility connection is another process's)")
 
 
-# How many elements one `ui` read returns. A window with more ends its page
+# How many elements one `ui_tree` read returns. A window with more ends its page
 # with a note naming the `offset` of the next; before, the 60th element was
 # the last one shown, with nothing to say so.
 UI_PAGE = 60
@@ -592,7 +592,7 @@ def _nearest_line(names: list[str]) -> str:
 
 # --- the agent's own recent reads, which click_ui may press from ---------------
 #
-# A `ui` read, a `marks` legend or a then='ui' view of a window, kept for
+# A `ui_tree` read, a `marks` legend or a then='ui' view of a window, kept for
 # _UI_MEMORY_SECONDS so that click_ui(name=...) right after it presses the
 # control the agent just saw without walking the tree again (8 to 12 s in a
 # large app). Only a whole read of actionable controls from a proven frame
@@ -609,9 +609,9 @@ _reads = threading.local()  # .kept: the read under way is one the agent sees
 
 @contextlib.contextmanager
 def _kept_reads() -> Any:
-    """The _ui_read calls inside are reads the agent sees (ui, marks, a
-    then='ui' view after an action), which click_ui may press from. A
-    click_ui's own lookup, made before its press, is not kept."""
+    """The _ui_read calls inside are reads the agent sees (ui_tree, marks, a
+    then='ui' view after an action), which ui_act may press from. A
+    ui_act's own lookup, made before its press, is not kept."""
     _reads.kept = True
     try:
         yield
@@ -641,7 +641,7 @@ def _changed_since(rec: dict[str, Any], address: str) -> bool:
 
 
 def _recalled_control(client: dict[str, Any], name: str, index: int) -> dict[str, Any] | None:
-    """The control click_ui(name=, index=) would find, from the agent's own
+    """The control ui_act(name=, index=) would find, from the agent's own
     read of this window when it still holds, or None to walk the tree.
     It holds when no acting call ran since, the read is under
     _UI_MEMORY_SECONDS old, the window has the same class, size and process
@@ -790,7 +790,7 @@ def _ui_read(
     window: str = "", name: str = "", actionable: bool = True, handles: bool = False,
     offset: int = 0,
 ) -> list[Any] | str:
-    """Shared body of the `ui` tool: a window's accessible elements with
+    """Shared body of the `ui_tree` tool: a window's accessible elements with
     global click points and current values, or a fall-back-to-vision
     message. Reused by `then='ui'` fusion and click-by-name resolution.
     `offset` counts elements in walk order, before the window-rect filter
@@ -909,10 +909,10 @@ def ui(
     address bar out; a name finds them. Returns [{role, name, x, y}], plus
     `clickable: false` on a hidden or disabled control, and `value`,
     `percent` and `checked` where they apply, 60 per call; a last note
-    gives the `offset` of the next 60. Press controls with `click_ui`.
+    gives the `offset` of the next 60. Press controls with `ui_act`.
     Password fields never report contents and many dropdowns no value:
-    screenshot when a rendered value matters. No tree (terminals, Chrome or
-    Electron without --force-renderer-accessibility): screenshot + zoom."""
+    screen_shot when a rendered value matters. No tree (terminals, Chrome or
+    Electron without --force-renderer-accessibility): screen_shot + screen_zoom."""
     if offset < 0:
         raise ValueError(f"offset {offset}: it counts elements from 0")
     safety.touch("ui")
@@ -1019,7 +1019,7 @@ _last_marks: dict[str, Any] = {}
 
 
 def marks_state() -> dict[str, Any]:
-    """The numbering the next click_ui(mark=N) resolves against; cli_state
+    """The numbering the next ui_act(mark=N) resolves against; cli_state
     carries it across one-shot CLI processes."""
     return _last_marks
 
@@ -1061,10 +1061,10 @@ _LEGEND_KEYS = ("mark", "role", "name", "value", "checked", "clickable")
 def marks(window: str = "", name: str = "") -> list[Any] | str:
     """A screenshot of the window with its accessible controls drawn as
     numbered marks, plus a legend of each number's role, name and current
-    value: `click_ui(mark=N)` clicks a mark. `window`: an address (default:
+    value: `ui_act(mark=N)` clicks a mark. `window`: an address (default:
     focused); `name` filters the marks. Without ImageMagick it returns the
-    legend alone, with points; with no tree, a note (then screenshot +
-    zoom)."""
+    legend alone, with points; with no tree, a note (then screen_shot +
+    screen_zoom)."""
     safety.touch("marks")
     client = _resolve_window(window)
     addr = client["address"]
@@ -1221,7 +1221,7 @@ def _layer_note(x: float | None, y: float | None) -> str:
     input, so a silent 'ok' would misreport what happened to the window
     beneath. The action itself is not refused, because clicking INTO a
     launcher is the legitimate way to drive one and pointer cannot know
-    the intent; click_ui, whose target is a window control, refuses."""
+    the intent; ui_act, whose target is a window control, refuses."""
     if x is None or y is None:
         try:
             x, y = hyprctl.cursor_pos()
@@ -1346,7 +1346,7 @@ def _scroll_in_background(
     client: dict[str, Any], x: float | None, y: float | None, dy: float, dx: float,
     mods: str, then: str, allow_auth: bool,
 ) -> list[Any] | str:
-    """pointer(action='scroll') on a window the human is not in: its vertical
+    """pointer_act(action='scroll') on a window the human is not in: its vertical
     scroll bar's value set through accessibility, by about what a wheel
     notch scrolls (GTK's page height to the power 2/3 per notch), then read
     back. A window not on screen is captured once after, by itself, since
@@ -1620,7 +1620,7 @@ def pointer(
     then='ui' reads the focused window. `allow_auth=true` overrides the
     refusal to click over an authentication dialog. The pointer is the
     human's cursor and never runs in the background: input that would land
-    on a window other than the human's is refused (use click_ui there)
+    on a window other than the human's is refused (use ui_act there)
     unless background=false. A scroll aimed at another window (`window`,
     or a shot of it) sets its vertical scroll bar through accessibility
     instead, with no pointer. A point from a shot is refused, with a fresh
@@ -1822,13 +1822,13 @@ def keyboard(
     background: text goes into its text field through accessibility, or key
     by key through Hyprland's sendshortcut (refused for a character the
     layout has no key for); such keys go to the control the app has
-    focused, so focus a field first with click_ui. A path typed into a GTK
+    focused, so focus a field first with ui_act. A path typed into a GTK
     file chooser goes whole into its location field. On the human's screen
     keys pass Hyprland's binds; an XWayland window gets only the layout's
     keys, and a Wayland window gets the rest through wtype, refused when a
     bind would catch one. `background` true or false forces one way. App
     shortcuts only: Hyprland binds go through `use_bind`, window actions
-    through `hypr`. `allow_auth=true` lifts the refusal to type into a
+    through `window_act`. `allow_auth=true` lifts the refusal to type into a
     password field or an authentication dialog, only for a credential entry
     a human intends."""
     _check_then(then)
@@ -2023,13 +2023,13 @@ def click_ui(
     text: str | None = None,
 ) -> list[Any] | str:
     """Click a control by accessible `name` (an exact name wins, else a
-    substring, folded as in ui) or by `mark` N from the last marks. On the
+    substring, folded as in ui_tree) or by `mark` N from the last marks. On the
     human's window the real pointer clicks it. On any other window it runs
     in the background: the control's accessibility action presses it (a
     text field gets the app's focus) and the result reads it back; a control
     with no action is refused there. With no control matching, a name finds
     an element of another role that has an action (a web app's list row);
-    if that action only focuses it, the result says so: check with `ui`.
+    if that action only focuses it, the result says so: check with `ui_tree`.
     `background` forces one way (false takes over the human's
     screen). An ambiguous name returns the candidates: pass `index`
     (0-based) or a more specific name; a miss lists the nearest names.
@@ -2037,7 +2037,7 @@ def click_ui(
     dialog.
     `value` or `text` SETS the control instead, in any window, with no
     pointer or focus change: `value` moves a slider or spin button in its
-    own units (ui's `value`, not `percent`; out of range is refused), `text`
+    own units (ui_tree's `value`, not `percent`; out of range is refused), `text`
     replaces a text field's whole contents (keyboard types at the caret; a
     password field needs allow_auth=true). A field with no accessibility
     text (Chromium's web inputs) in a background window takes the app's
@@ -2585,7 +2585,7 @@ def _set_chooser_location(
 def _read_back(before: str, after: str, text: str) -> str:
     """What a text field shows after typing, without its contents: the
     journal keeps every result line, and typed text is only ever recorded
-    as a length plus a digest. `ui` shows the value itself."""
+    as a length plus a digest. `ui_tree` shows the value itself."""
     if after == before:
         return "no change seen"
     if len(after) == len(before) + len(text) and text in after:
@@ -2621,7 +2621,7 @@ def _focus_refusal(bus: a11y.Bus, svc: str, client: dict[str, Any]) -> str | Non
 def _click_in_background(
     client: dict[str, Any], control: dict[str, Any], desc: str, then: str, allow_auth: bool
 ) -> list[Any] | str:
-    """click_ui with no pointer and no focus change: the control's own
+    """ui_act with no pointer and no focus change: the control's own
     accessibility action (GrabFocus for a text field), read back after."""
     trust.guard_client(client)  # confinement (the agent's workspaces under the guarantee)
     trust.guard_auth_client(client, allow_auth)
@@ -2710,7 +2710,7 @@ def _set_control(
     then: str,
     allow_auth: bool,
 ) -> list[Any] | str:
-    """click_ui with value= or text=: the control set through its
+    """ui_act with value= or text=: the control set through its
     accessibility interface, then read back. The reads that can refuse come
     before the dry run, so a rehearsal refuses what the real run would."""
     trust.guard_client(client)  # confinement (the agent's workspaces under the guarantee)
@@ -2817,7 +2817,7 @@ def _value_read_back(
 def _text_read_back(before: str, after: str, text: str) -> str:
     """What a field holds after its text was replaced, without the text
     itself: the journal keeps every result line, and text is only ever
-    recorded as a length plus a digest. `ui` shows the value."""
+    recorded as a length plus a digest. `ui_tree` shows the value."""
     if after == text:
         return f"the field now holds the given text ({len(after)} characters)"
     if after == before:
@@ -2826,7 +2826,7 @@ def _text_read_back(before: str, after: str, text: str) -> str:
 
 
 def _refuse_keyed_set(what: str) -> NoReturn:
-    """Refuse click_ui(text=) on a field whose text can only go in as keys,
+    """Refuse ui_act(text=) on a field whose text can only go in as keys,
     where the keys cannot go in the background. A set has no foreground way
     to offer, so the way round is a click and keys on the human's screen."""
     hint = ("ask the human; HYPRANIUM_BACKGROUND is set" if bg.mode() == bg.GUARANTEE
@@ -2839,11 +2839,11 @@ def _set_text_by_keys(
     client: dict[str, Any], control: dict[str, Any], desc: str, bus: a11y.Bus,
     svc: str, path: str, text: str, then: str, allow_auth: bool,
 ) -> list[Any] | str:
-    """click_ui(text=) on a text field without EditableText (Chromium's web
+    """ui_act(text=) on a text field without EditableText (Chromium's web
     inputs) in a window the human is not in: the field takes the app's own
     focus through accessibility, ctrl+a selects what it holds, and the text
     is typed over it with sendshortcut to that window alone, then read back
-    as `ui` reads it. Refused like a background focus (_focus_refusal), for
+    as `ui_tree` reads it. Refused like a background focus (_focus_refusal), for
     a password field without allow_auth, and in the human's own window, all
     before the dry run."""
     addr, cls = client["address"], client.get("class", "")
@@ -2911,7 +2911,7 @@ def _set_text_by_keys(
 
 
 def _typed_over_read_back(before: Any, after: Any, text: str) -> str:
-    """What a field typed over holds, read as `ui` reads it (a long text
+    """What a field typed over holds, read as `ui_tree` reads it (a long text
     ends cut, with "..."), without the text itself: the journal keeps every
     result line."""
     if not isinstance(after, str):
@@ -3631,7 +3631,7 @@ def _launch_and_wait(
     return win
 
 
-# HYPRANIUM_LAUNCH_A11Y=1: the apps `launch` starts get their toolkits'
+# HYPRANIUM_LAUNCH_A11Y=1: the apps `app_launch` starts get their toolkits'
 # accessibility switches. Chromium and Electron read ACCESSIBILITY_ENABLED,
 # Firefox GNOME_ACCESSIBILITY, Qt 6 QT_LINUX_ACCESSIBILITY_ALWAYS_ON.
 # Hyprland strips the `[workspace N silent]` rule and runs the rest through
@@ -3930,9 +3930,21 @@ def binds() -> list[dict[str, Any]]:
     """The owner's Hyprland keybinds: combo, action, arg, and a description
     when the config has one. `use_bind` runs one by its combo. Action `lua`
     (every bind on Hyprland 0.57+) cannot be run from outside: do what its
-    description says with `hypr` or `launch`. `keyboard` cannot trigger
+    description says with `window_act`, `workspace_act` or `app_launch`. `key_act` cannot trigger
     compositor binds (its keys pass the bind matcher, or are refused)."""
     return hyprctl.binds()
+
+
+@journal.journaled("observe")
+def health_check() -> str:
+    """Diagnose this machine's Hyprland setup: dependencies, session, event
+    socket, virtual pointer, screenshots, accessibility, Chromium flags,
+    agent windows, mode and skill. The report `hypranium doctor` prints,
+    ending with its exit code."""
+    from hypranium import cli
+
+    report, code = cli.doctor_report()
+    return f"{report}\n(doctor exit {code})"
 
 
 # The one tool that both reads and writes: a clipboard READ is the agent
@@ -3967,7 +3979,7 @@ def clipboard(action: ClipboardAction, text: str = "") -> str:
 @_acting
 def use_bind(combo: str, then: Then = "none") -> list[Any] | str:
     """Run one of the owner's Hyprland keybinds by its combo from `binds`
-    ('SUPER+F'): the only way, since `keyboard` never runs a compositor bind.
+    ('SUPER+F'): the only way, since `key_act` never runs a compositor bind.
     For launchers, layouts, scratchpads. Refused while HYPRANIUM_CONFINE is set
     or the background guarantee is on (HYPRANIUM_BACKGROUND=1): a bind's
     action cannot be scoped to a window."""
@@ -3988,7 +4000,7 @@ def use_bind(combo: str, then: Then = "none") -> list[Any] | str:
             f"{bind['combo']} is bound in a Lua Hyprland config, and Hyprland exposes "
             "no supported way to run a Lua bind over IPC. No tool can run it and "
             f"retrying will not help.{described} Do the action directly instead: "
-            "`hypr` for window and workspace ops, `launch` for apps."
+            "`window_act`/`workspace_act` for window and workspace ops, `app_launch` for apps."
         )
     action, arg = bind["action"], bind.get("arg", "")
     hyprctl.refuse_argument(arg)  # a rehearsal must refuse what the real call would
@@ -4164,8 +4176,8 @@ def wait_for(
     takes no match. `match`: a case-insensitive substring of the event's
     fields (class, title, workspace, address, namespace, monitor);
     window_open matches the class or the title, one set just after the
-    window opened included. ui waits until a control whose name contains
-    `match` (folded as in ui) is in `window`'s tree, or with gone=true is
+    window opened included. ui_tree waits until a control whose name contains
+    `match` (folded as in ui_tree) is in `window`'s tree, or with gone=true is
     not; it returns the control, or the nearest names. timeout_s 1-60,
     default 10. Returns the event or a timeout note. An event that came
     after your last action, while you decided to wait, returns at once with
@@ -4223,8 +4235,8 @@ _UI_WAIT_MAX = 20  # matching elements one read keeps
 def _ui_wait_read(
     client: dict[str, Any], match: str,
 ) -> tuple[list[dict[str, Any]], dict[str, Any], bool, bool] | str:
-    """One read for a ui wait: the elements whose name contains `match`
-    (folded as ui folds it) that ui would list, any role, in a browser the
+    """One read for a ui_tree wait: the elements whose name contains `match`
+    (folded as ui_tree folds it) that ui_tree would list, any role, in a browser the
     page's alone (a tab is named like its page before the page is in the
     tree), with the read's report, whether the frame is proven to be this
     window's and whether the walk stopped early. Or why the window has no
@@ -4268,7 +4280,7 @@ def _ui_wait_hit(
 def _ui_wait(
     window: str, match: str, gone: bool, timeout_s: float,
 ) -> list[Any] | dict[str, Any] | str:
-    """wait_for(event='ui'): read the window's tree every _UI_WAIT_STEP
+    """ui_wait(event='ui'): read the window's tree every _UI_WAIT_STEP
     until a control named like `match` is there (or with `gone`, is not),
     off the tool lock like the other waits. A hidden window is enrolled for
     frames first (_freshen); when a read still finds the page missing from
@@ -4522,7 +4534,7 @@ class _Desk:
 
 
 def _pointer_step_problem(step: dict[str, Any], desk: _Desk) -> str | None:
-    """A pointer step's arguments, as pointer() checks them, plus the points
+    """A pointer step's arguments, as pointer_act() checks them, plus the points
     themselves: from a known shot, inside its image, on a monitor."""
     action = step["action"]
     x, y, to_x, to_y = step.get("x"), step.get("y"), step.get("to_x"), step.get("to_y")
@@ -4985,7 +4997,7 @@ _READONLY_DOCS = {
     and a listed one may be dormant). Call first; pass its addresses on.""",
     "screenshot": """Capture the focused monitor, a window (`window`: "active" or an
     address, cheapest for one app) or a `region` "x,y,WxH". Returns the
-    image (or a file path) and metadata led by its `shot` id, which zoom
+    image (or a file path) and metadata led by its `shot` id, which screen_zoom
     takes with x,y in this image's pixels; global = geometry[:2] + pixel /
     scale. A hidden or covered window is captured as itself (`source`
     "window"; without grim -T a shown one is cropped from the screen,
@@ -4993,14 +5005,14 @@ _READONLY_DOCS = {
     is drawn, and a hidden one may show how it last looked. Window captures
     are refused while the session is locked. `scale` 0.1-1.0 downscales
     (usually unset); `stable=true` waits up to 2 s for two matching frames;
-    `lossless=true` gives PNG. To inspect a small control, `zoom`
+    `lossless=true` gives PNG. To inspect a small control, `screen_zoom`
     there.""",
-    "zoom": """Native-resolution capture around a point: screenshot, zoom at the
+    "zoom": """Native-resolution capture around a point: screen_shot, screen_zoom at the
     target with `shot` (the screenshot's id) and x,y in its pixels, and read
     the detail on the zoomed image. Without `shot`, x,y are global. `size`
     "WxH" (default 480x360) is clamped to the screen, or to `window`. The
     metadata echoes the global `point`; `stable` and `lossless` work as in
-    screenshot.""",
+    screen_shot.""",
     "ui": """Read a window's accessibility tree: controls by NAME with GLOBAL
     coordinates and current values, no screenshot. `window`: an address (default:
     focused). `name` keeps elements whose name contains it (case, spaces,
@@ -5013,15 +5025,15 @@ _READONLY_DOCS = {
     `clickable: false` on a hidden or disabled control, and `value`,
     `percent` and `checked` where they apply, 60 per call; a last note
     gives the `offset` of the next 60. Password fields never report
-    contents and many dropdowns no value: screenshot when a rendered value
+    contents and many dropdowns no value: screen_shot when a rendered value
     matters. No tree (terminals, Chrome or Electron without
     --force-renderer-accessibility):
-    screenshot + zoom.""",
+    screen_shot + screen_zoom.""",
     "marks": """A screenshot of the window with its accessible controls drawn as
     numbered marks, plus a legend of each number's role, name and current
     value. `window`: an address (default: focused); `name` filters the
     marks. Without ImageMagick it returns the legend alone, with points;
-    with no tree, a note (then screenshot + zoom).""",
+    with no tree, a note (then screen_shot + screen_zoom).""",
     "binds": """The owner's Hyprland keybinds: combo, action, arg, and a description
     when the config has one; read them to understand the owner's workflows.
     Action `lua` means a Lua config (every bind on Hyprland 0.57+), where
@@ -5033,7 +5045,7 @@ _READONLY_DOCS = {
 # descriptions at registration time, hence the swap first). Acting tools
 # register only outside read-only mode; clipboard is double-gated: opt-in
 # env, never read-only.
-_OBSERVE_TOOLS = (desktop, screenshot, zoom, ui, marks, binds, wait_for)
+_OBSERVE_TOOLS = (desktop, screenshot, zoom, ui, marks, binds, wait_for, health_check)
 if READONLY:
     for _observe_tool in _OBSERVE_TOOLS:
         _observe_tool.__doc__ = _READONLY_DOCS.get(
@@ -5041,8 +5053,27 @@ if READONLY:
         )
 
 
+# The MCP tool names (PRD section 7). The functions keep the CLI's verb
+# names, since `hypranium <verb>` calls them by name (verbs.run); a tool with
+# no entry registers under its function name.
+_TOOL_NAMES = {
+    "desktop": "desktop_state",
+    "screenshot": "screen_shot",
+    "zoom": "screen_zoom",
+    "ui": "ui_tree",
+    "click_ui": "ui_act",
+    "wait_for": "ui_wait",
+    "pointer": "pointer_act",
+    "keyboard": "key_act",
+    "launch": "app_launch",
+    "clipboard": "clipboard_io",
+}
+# `hypr` is two surfaces: window verbs and workspace verbs, one handler
+_HYPR_TOOL_NAMES = ("window_act", "workspace_act")
+
+
 # Display names for the MCP tool annotations; clients show these in tool
-# lists and approval prompts, where a bare `hypr` or `ui` says little.
+# lists and approval prompts, where a bare `window_act` or `ui_tree` says little.
 _TITLES = {
     "desktop": "Desktop state",
     "screenshot": "Screenshot",
@@ -5051,6 +5082,7 @@ _TITLES = {
     "marks": "Screenshot with numbered controls",
     "binds": "List keybinds",
     "wait_for": "Wait for a desktop event",
+    "health_check": "Diagnose the setup",
     "pointer": "Mouse",
     "keyboard": "Keyboard",
     "click_ui": "Click or set a control by name",
@@ -5076,7 +5108,7 @@ _lock_state = threading.local()
 def _lock_released() -> Any:
     """Let other tool calls run while this one blocks on events, then take
     the lock back for the reply. A wait of up to 60 s held every other call
-    behind it, a `ui` the agent sent alongside it included."""
+    behind it, a `ui_tree` the agent sent alongside it included."""
     if not getattr(_lock_state, "yields", False):
         yield
         return
@@ -5121,12 +5153,16 @@ def _compact(result: Any) -> Any:
     return result
 
 
-def _one_at_a_time(fn: Callable[..., Any], yields: bool = False) -> Callable[..., Any]:
+def _one_at_a_time(
+    fn: Callable[..., Any], yields: bool = False, state: str = "observing", name: str = ""
+) -> Callable[..., Any]:
     """Every registered tool goes through this: one call at a time, a
     refusal as the SDK's ToolError, and the result as one compact copy.
     `yields`: the tool may let other calls run while it blocks
-    (_lock_released)."""
+    (_lock_released). `state`/`name`: what the activity indicator shows
+    while it runs (indicator.py), idle again after."""
     tool_error = _tool_error_class()
+    tool_name = name or fn.__name__
 
     @functools.wraps(fn)  # the SDK reads the signature and docstring through this
     def call(*args: Any, **kwargs: Any) -> Any:
@@ -5135,6 +5171,7 @@ def _one_at_a_time(fn: Callable[..., Any], yields: bool = False) -> Callable[...
             # a shot's reference pixels are captured after its reply went
             # out; no input may land before they are (shots.keep_reference)
             shots.await_references()
+            indicator.update(state, tool=tool_name)
             try:
                 return _compact(fn(*args, **kwargs))
             except tool_error:
@@ -5157,6 +5194,7 @@ def _one_at_a_time(fn: Callable[..., Any], yields: bool = False) -> Callable[...
                 raise tool_error(reason or type(exc).__name__) from exc
             finally:
                 _lock_state.yields = False
+                indicator.update("idle")
 
     return call
 
@@ -5204,10 +5242,15 @@ def build_app() -> Any:
     app_ = _server(instructions=_instructions)
     for observe_tool in _OBSERVE_TOOLS:
         name = observe_tool.__name__
-        # wait_for blocks for up to a minute, and lets other calls run meanwhile
-        registered = (_off_the_loop(_one_at_a_time(observe_tool, yields=True))
-                      if observe_tool is wait_for else _one_at_a_time(observe_tool))
-        app_.tool(annotations=ToolAnnotations(
+        tool_name = _TOOL_NAMES.get(name, name)
+        # wait_for blocks for up to a minute (the indicator says so), and
+        # lets other calls run meanwhile
+        if observe_tool is wait_for:
+            registered = _off_the_loop(_one_at_a_time(
+                observe_tool, yields=True, state="waiting", name=tool_name))
+        else:
+            registered = _one_at_a_time(observe_tool, name=tool_name)
+        app_.tool(name=tool_name, annotations=ToolAnnotations(
             title=_TITLES[name], readOnlyHint=True, openWorldHint=False
         ), structured_output=False)(registered)
     if not READONLY:
@@ -5216,9 +5259,13 @@ def build_app() -> Any:
             acting.append(clipboard)
         for acting_tool in acting:
             name = acting_tool.__name__
-            app_.tool(annotations=ToolAnnotations(
-                title=_TITLES[name], readOnlyHint=False, destructiveHint=True
-            ), structured_output=False)(_one_at_a_time(acting_tool))
+            names = (_HYPR_TOOL_NAMES if acting_tool is hypr
+                     else (_TOOL_NAMES.get(name, name),))
+            for tool_name in names:
+                app_.tool(name=tool_name, annotations=ToolAnnotations(
+                    title=_TITLES[name], readOnlyHint=False, destructiveHint=True
+                ), structured_output=False)(
+                    _one_at_a_time(acting_tool, state="controlling", name=tool_name))
     return app_
 
 
@@ -5253,10 +5300,12 @@ def main() -> None:
         print(_INTERACTIVE_HELP.format(version=__version__), file=sys.stderr)
         return
     session.ensure_session_env()
+    indicator.enable()
     safety.init()
     safety.on_shutdown(hinput.release_held)  # kill switch mid-drag: release first
     journal.start(__version__)  # HYPRANIUM_JOURNAL: open the session record
     safety.on_shutdown(journal.stop)  # closed on the SIGTERM path too
+    safety.on_shutdown(indicator.stop)  # the bar goes idle with the server
     trust.init_marking()  # HYPRANIUM_MARK: install the agent-owned border rule
     global _KEEP_FEED
     _KEEP_FEED = True  # wait_for answers from events since the last action

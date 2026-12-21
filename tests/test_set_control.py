@@ -485,6 +485,6 @@ def test_the_journal_keeps_a_digest_of_set_text_not_the_text(wired, tmp_path, mo
 def test_click_ui_offers_value_and_text_and_says_so():
     tools = {t.name: t.model_dump(by_alias=True)
              for t in asyncio.run(srv.build_app().list_tools())}
-    assert {"value", "text"} <= set(tools["click_ui"]["inputSchema"]["properties"])
-    assert tools["click_ui"]["annotations"]["title"] == "Click or set a control by name"
+    assert {"value", "text"} <= set(tools["ui_act"]["inputSchema"]["properties"])
+    assert tools["ui_act"]["annotations"]["title"] == "Click or set a control by name"
     assert "value= or text=" in " ".join(srv.INSTRUCTIONS.split())

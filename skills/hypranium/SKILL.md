@@ -27,7 +27,7 @@ Every verb is `hypranium <verb> [args]`. `hypranium --help` lists every verb and
 `hypranium <verb> [<action>] --help` is the ground truth for its flags; read it
 before guessing. Observation verbs print one plain line per fact; acting verbs print
 one result line and exit 0 only when the action was delivered. The same
-fifteen tools exist as an MCP server (`claude mcp add -s user hypranium -- uvx
+tools exist as an MCP server (`claude mcp add -s user hypranium -- uvx
 hypranium`); this CLI is for agents that run shell commands.
 
 ## Before anything

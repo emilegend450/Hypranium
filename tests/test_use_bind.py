@@ -130,7 +130,7 @@ def test_use_bind_refuses_a_lua_bind_and_says_why(fake_lua_binds):
     msg = str(exc.value)
     assert "retrying will not help" in msg  # close the retry loop
     assert "'open files'" in msg  # what the bind was FOR
-    assert "hypr" in msg and "launch" in msg  # somewhere else to go
+    assert "window_act" in msg and "app_launch" in msg  # somewhere else to go
     assert fake_lua_binds == []
 
 

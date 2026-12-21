@@ -364,21 +364,31 @@ CHECKS = (
 )
 
 
-def doctor() -> int:
+def doctor_report() -> tuple[str, int]:
+    """The doctor's report and exit code, without printing it: the MCP
+    health_check tool returns it, and printing there would fight the
+    server's own stdout, which is the MCP transport."""
     failures = 0
+    lines = []
     for name, check in CHECKS:
         try:
             ok, detail = check()
         except Exception as exc:  # a check must never crash the report
             ok, detail = False, f"unexpected: {exc}"
         mark = "[ok]  " if ok else "[FAIL]"
-        print(f"{mark} {name:13s} {detail}")
+        lines.append(f"{mark} {name:13s} {detail}")
         failures += 0 if ok else 1
     if failures:
-        print(f"\n{failures} check(s) failed. Fixes: {README_TROUBLESHOOTING}")
-        return 1
-    print("\nAll checks passed. hypranium is ready.")
-    return 0
+        lines.append(f"\n{failures} check(s) failed. Fixes: {README_TROUBLESHOOTING}")
+        return "\n".join(lines), 1
+    lines.append("\nAll checks passed. hypranium is ready.")
+    return "\n".join(lines), 0
+
+
+def doctor() -> int:
+    report, code = doctor_report()
+    print(report)
+    return code
 
 
 # --- a11y -------------------------------------------------------------------

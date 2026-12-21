@@ -59,13 +59,13 @@ def app(monkeypatch):
 
 def test_no_tool_advertises_an_output_schema(app):
     tools = asyncio.run(app.list_tools())
-    assert len(tools) == 15
+    assert len(tools) == 17
     for t in tools:
         assert t.model_dump(by_alias=True).get("outputSchema") is None, t.name
 
 
 def test_desktop_is_one_compact_json_text_and_nothing_else(app):
-    blocks, structured = _wire(app, "desktop")
+    blocks, structured = _wire(app, "desktop_state")
     assert structured is None
     assert [b.type for b in blocks] == ["text"]
     assert blocks[0].text == _compact(SNAP)  # the same object, fields and order
@@ -91,7 +91,7 @@ def test_another_object_result_is_compact_too(app, monkeypatch):
     monkeypatch.setattr(server, "_already_satisfied", lambda event, needle: hit)
     # a wait that got past the check above would open the live event socket
     monkeypatch.setattr(server.events, "EventStream", None)
-    blocks, structured = _wire(app, "wait_for", {"event": "workspace", "match": "3"})
+    blocks, structured = _wire(app, "ui_wait", {"event": "workspace", "match": "3"})
     assert structured is None
     assert [(b.type, b.text) for b in blocks] == [("text", _compact(hit))]
 
@@ -100,7 +100,7 @@ def test_a_screenshot_carries_its_image_once(app, monkeypatch):
     monkeypatch.setenv("HYPRANIUM_SCREENSHOT_MODE", "image")
     meta = {"format": "jpeg", "geometry": [0, 0, 1920, 1080], "scale": 1.0}
     monkeypatch.setattr(server, "_grab_env", lambda *a, **k: (b"\xff\xd8\xff-jpeg", dict(meta)))
-    blocks, structured = _wire(app, "screenshot")
+    blocks, structured = _wire(app, "screen_shot")
     assert structured is None  # the base64 went out a second time here
     assert [b.type for b in blocks] == ["image", "text"]
     assert blocks[1].text == _compact(meta)

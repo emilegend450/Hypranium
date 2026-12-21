@@ -52,7 +52,7 @@ def _enum(schema, prop):
 
 
 @pytest.mark.parametrize(
-    "tool", ["pointer", "keyboard", "click_ui", "hypr", "use_bind", "sequence"]
+    "tool", ["pointer_act", "key_act", "ui_act", "window_act", "use_bind", "sequence"]
 )
 def test_then_is_an_enum_in_every_acting_schema(tool):
     assert _enum(_schemas()[tool], "then") == {"none", "desktop", "screenshot", "ui"}
@@ -61,10 +61,10 @@ def test_then_is_an_enum_in_every_acting_schema(tool):
 @pytest.mark.parametrize(
     "tool,prop,values",
     [
-        ("pointer", "action", {"move", "click", "drag", "scroll", "down", "up"}),
-        ("keyboard", "action", {"type", "key"}),
-        ("hypr", "action", set(server._HYPR_PLANS)),
-        ("wait_for", "event", set(server._WAIT_EVENTS)),
+        ("pointer_act", "action", {"move", "click", "drag", "scroll", "down", "up"}),
+        ("key_act", "action", {"type", "key"}),
+        ("window_act", "action", set(server._HYPR_PLANS)),
+        ("ui_wait", "event", set(server._WAIT_EVENTS)),
     ],
 )
 def test_actions_are_enums_of_exactly_the_accepted_values(tool, prop, values):
@@ -75,7 +75,7 @@ def test_the_sdk_rejects_a_bad_then_before_the_tool_body(nothing_may_run):
     app = server.build_app()
     args = {"action": "workspace", "workspace": "2", "then": "Desktop"}
     with pytest.raises(server._tool_error_class()) as caught:
-        asyncio.run(app.call_tool("hypr", args))
+        asyncio.run(app.call_tool("window_act", args))
     assert "started acting" not in str(caught.value)
     assert "Input should be" in str(caught.value)
 
@@ -84,7 +84,7 @@ def test_the_sdk_rejects_a_bad_action_before_the_tool_body(nothing_may_run):
     app = server.build_app()
     args = {"action": "Workspace", "workspace": "2"}
     with pytest.raises(server._tool_error_class()) as caught:
-        asyncio.run(app.call_tool("hypr", args))
+        asyncio.run(app.call_tool("window_act", args))
     assert "started acting" not in str(caught.value)
     assert "Input should be" in str(caught.value)
 

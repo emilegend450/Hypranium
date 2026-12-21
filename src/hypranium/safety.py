@@ -2,7 +2,8 @@
 
 The seat, cursor, keyboard focus, is shared between the agent and the
 human at the desk. hypranium therefore keeps a runtime beacon at
-$XDG_RUNTIME_DIR/hypranium/state.json:
+$XDG_RUNTIME_DIR/hypranium/beacon.json (state.json is the activity
+indicator's, indicator.py):
 
     {"pid": 1234, "started": 1789...,
      "last_action": "pointer:click", "last_ts": 1789...}
@@ -46,7 +47,7 @@ def state_path() -> Path:
     base = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
     d = Path(base) / "hypranium"
     d.mkdir(parents=True, exist_ok=True)
-    return d / "state.json"
+    return d / "beacon.json"
 
 
 def _write(payload: dict) -> None:

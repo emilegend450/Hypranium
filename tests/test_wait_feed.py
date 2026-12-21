@@ -309,9 +309,9 @@ def test_wait_for_goes_through_the_sdk_off_the_event_loop(feed):
     act(feed, TITLE)
     app = srv.build_app()
     tools = {t.name: t for t in asyncio.run(app.list_tools())}
-    schema = tools["wait_for"].model_dump(by_alias=True)["inputSchema"]
+    schema = tools["ui_wait"].model_dump(by_alias=True)["inputSchema"]
     assert "title_change" in str(schema["properties"]["event"])
-    out = asyncio.run(app.call_tool("wait_for", {"event": "title_change", "match": "docs"}))
+    out = asyncio.run(app.call_tool("ui_wait", {"event": "title_change", "match": "docs"}))
     assert "website/docs" in str(out)
 
 

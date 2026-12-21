@@ -148,6 +148,18 @@ def test_doctor_never_crashes_on_broken_check(monkeypatch, capsys):
     assert "[FAIL]" in out and "kaput" in out
 
 
+def test_health_check_returns_the_doctor_report(monkeypatch):
+    from hypranium import server
+
+    monkeypatch.setattr(cli, "CHECKS", (("fake", lambda: (True, "all good")),))
+    out = server.health_check()
+    assert "[ok]" in out and "fake" in out and "All checks passed" in out
+    assert out.endswith("(doctor exit 0)")
+    monkeypatch.setattr(cli, "CHECKS", (("fake", lambda: (False, "broken")),))
+    out = server.health_check()
+    assert "[FAIL]" in out and "broken" in out and out.endswith("(doctor exit 1)")
+
+
 def test_main_dispatch(monkeypatch):
     monkeypatch.setattr(cli, "doctor", lambda: 0)
     monkeypatch.setattr(cli.sys, "argv", ["hypranium", "doctor"])
@@ -177,7 +189,7 @@ def test_stop_signals_beacon_pid(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     d = tmp_path / "hypranium"
     d.mkdir()
-    (d / "state.json").write_text(json.dumps({"pid": 4242, "started": 1}))
+    (d / "beacon.json").write_text(json.dumps({"pid": 4242, "started": 1}))
     killed = []
     monkeypatch.setattr(cli.os, "kill", lambda pid, sig: killed.append((pid, sig)))
     assert cli.stop() == 0
@@ -190,7 +202,7 @@ def test_stop_handles_non_dict_beacon(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     d = tmp_path / "hypranium"
     d.mkdir()
-    (d / "state.json").write_text("[1, 2, 3]")
+    (d / "beacon.json").write_text("[1, 2, 3]")
     assert cli.stop() == 1
     assert "unreadable" in capsys.readouterr().out
 
@@ -201,7 +213,7 @@ def test_stop_handles_dict_beacon_missing_pid(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     d = tmp_path / "hypranium"
     d.mkdir()
-    (d / "state.json").write_text('{"started": 1}')
+    (d / "beacon.json").write_text('{"started": 1}')
     assert cli.stop() == 1
     assert "unreadable" in capsys.readouterr().out
 
@@ -214,7 +226,7 @@ def test_stop_reaches_a_verb_acting_beside_a_server(tmp_path, monkeypatch, capsy
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     d = tmp_path / "hypranium"
     d.mkdir()
-    (d / "state.json").write_text(json.dumps({"pid": 4242, "started": 1}))
+    (d / "beacon.json").write_text(json.dumps({"pid": 4242, "started": 1}))
     held = verbs._lock()  # this process stands in for the verb
     held.seek(0)
     held.truncate()
@@ -266,7 +278,7 @@ def test_stop_clears_stale_beacon(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     d = tmp_path / "hypranium"
     d.mkdir()
-    beacon = d / "state.json"
+    beacon = d / "beacon.json"
     beacon.write_text(json.dumps({"pid": 999999, "started": 1}))
 
     def gone(pid, sig):

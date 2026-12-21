@@ -197,7 +197,7 @@ def test_zoom_takes_a_point_in_a_shots_pixels(monkeypatch, captures):
 
 def test_the_instructions_say_to_pass_shot_and_do_no_arithmetic():
     flat = " ".join(srv.INSTRUCTIONS.split())
-    assert "pass shot= with image pixels" in flat
+    assert "pass shot= and image pixels" in flat
     assert "geometry[:2]" not in flat and "/ scale" not in flat
 
 

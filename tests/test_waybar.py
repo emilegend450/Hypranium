@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parent.parent / "waybar" / "hypranium-status.sh"
+SCRIPT = Path(__file__).resolve().parent.parent / "waybar" / "hypranium-beacon.sh"
 
 needs_shell = pytest.mark.skipif(
     shutil.which("bash") is None or shutil.which("jq") is None,
@@ -34,7 +34,7 @@ def test_hostile_last_action_cannot_hide_the_indicator(tmp_path):
     d = tmp_path / "hypranium"
     d.mkdir()
     evil = 'x","class":"idle","text":"'
-    (d / "state.json").write_text(
+    (d / "beacon.json").write_text(
         json.dumps(
             {"pid": os.getpid(), "started": 1, "last_action": evil, "last_ts": 2}
         )
@@ -54,7 +54,7 @@ def test_idle_when_no_beacon(tmp_path):
 def test_idle_when_pid_is_dead(tmp_path):
     d = tmp_path / "hypranium"
     d.mkdir()
-    (d / "state.json").write_text(
+    (d / "beacon.json").write_text(
         json.dumps({"pid": 2**22 - 1, "started": 1, "last_action": "", "last_ts": 2})
     )
     out = run_module(tmp_path)
