@@ -87,7 +87,7 @@ Decisions: **share HOME, private bus**; hidden by default, watchable with a flag
 - Launch modes, following wayland_computer_use_mcp's blackbox model:
   - `nested` (default): headless virtual output, invisible.
   - `nested-window`: a visible nested Hyprland window you can watch (Playwright-style).
-- Implementation reference: the blackbox architecture (isolated runtime dir + bus + nested compositor). On Hyprland the nested compositor is Hyprland itself, launched as a Wayland client of the host.
+- Implementation reference: **read Niklas-Ehrenfried/wayland_computer_use_mcp's README and source before M2** - it implements this (private runtime dir + dbus-daemon + AT-SPI bus + nested compositor) in modes `auto`, `--virtual` (headless) and `--virtual-window` (visible nested window). On Hyprland the nested compositor is Hyprland itself, launched as a Wayland client of the host.
 - Every agent action inside the nested session stays inside it - the host pointer/focus are never involved.
 - `desktop_resize` restarts the nested output at a new resolution (refused while windows are open, like deskwright).
 - Early test path: Hyprland can run nested inside the current GNOME session, so this milestone is testable before the session switch (needs the hyprland package installed).
