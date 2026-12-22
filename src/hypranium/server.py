@@ -1002,7 +1002,7 @@ def ui_find(
         got = _tree_frame(client)
         if isinstance(got, str):
             return got
-        bus, frame, _exact = got
+        bus, frame, exact = got
         report: dict[str, Any] = {}
         elements, truncated = a11y.find_elements(
             bus, frame[0], frame[1], name=name, role=role, actionable=actionable,
@@ -1040,6 +1040,9 @@ def ui_find(
         if more:
             tail += f"; more follow, call ui_find again with offset={offset + UI_PAGE}"
         return f"no elements matching {what} in {cls}{tail}{_missed(report)}"
+    if exact is None:
+        out.append({"note": "these controls may be another window's: " + _UNSURE.format(
+            addr=client["address"], cls=cls)})
     if more:
         out.append({"note": f"showing elements {offset} to {offset + len(page) - 1}; more "
                             f"follow, call ui_find again with offset={offset + UI_PAGE}"})
@@ -2195,6 +2198,7 @@ def click_ui(
         if value is not None and (isinstance(value, bool) or not isinstance(value, int | float)
                                   or not math.isfinite(value)):
             raise ValueError(f"value must be a finite number, not {value!r}")
+    scope: dict[str, Any] = {}
     if mark:
         if not _last_marks or mark not in _last_marks["items"]:
             known = sorted(_last_marks.get("items", {}))
@@ -2228,10 +2232,12 @@ def click_ui(
         if "field" in item:
             control["_field"] = item["field"]
     elif ref:
-        client = _resolve_window(window)
-        _freshen(client)
         svc, path = _parse_ref(ref)
         bus = a11y.connect()
+        if not window:  # the ref says which window it is in
+            window = _window_of_ref(bus, svc, path, ref)["address"]
+        client = _resolve_window(window)
+        _freshen(client)
         now = a11y.element_now(bus, svc, path)
         if now is None:
             raise ValueError(
@@ -2239,7 +2245,7 @@ def click_ui(
         got = _tree_frame(client)
         if isinstance(got, str):
             raise ValueError(f"{got}; so the ref cannot be checked against {client['address']}")
-        _bus, frame, _exact = got
+        _bus, frame, exact = got
         if not a11y.is_descendant(bus, (svc, path), frame):
             raise ValueError(
                 f"ref {ref!r} is not a control of {client['address']}: it may be another "
@@ -2259,7 +2265,8 @@ def click_ui(
                 "may have scrolled or changed; call ui_find again")
         desc = f"{now['role']} {now['name']!r}"
         control = {"_svc": svc, "_path": path, "role": now["role"],
-                   "_field": a11y.field_role(bus, svc, path) is not None}
+                   "_field": a11y.field_role(bus, svc, path) is not None,
+                   "_unsure": exact is None}
         scope = {"bus": bus, "frame": frame}
     else:
         client = _resolve_window(window)
@@ -2267,7 +2274,6 @@ def click_ui(
         # the agent's own read of the window, checked live, when it holds;
         # it already applied the name and the index
         recalled = None if setting else _recalled_control(client, name, index)
-        scope: dict[str, Any] = {}
         elements = ([recalled] if recalled is not None
                     else _ui_read(client["address"], name=name, handles=True, scope=scope))
         if isinstance(elements, str):
@@ -2295,8 +2301,7 @@ def click_ui(
         control = e
     if expect_name or expect_role:
         _expect_control(control, expect_name, expect_role)
-    if not mark:  # a mark's stored reference has no frame to scope
-        _guard_modal(scope.get("bus"), scope.get("frame"), client, control)
+    _guard_modal(client, control, scope.get("bus"), scope.get("frame"))
     if setting:
         # a set needs no pointer and no focus in any window, so the human's
         # window and a background one take the same path; decide() is asked
@@ -2362,6 +2367,30 @@ def _parse_ref(ref: str) -> tuple[str, str]:
     return svc, path
 
 
+def _window_of_ref(bus: a11y.Bus, svc: str, path: str, ref: str) -> dict[str, Any]:
+    """The Hyprland window an AT-SPI object belongs to when the caller named
+    no window: the app's only window by process, else the one whose frame
+    holds the object (a multi-window app)."""
+    pid = bus.conn_pid(svc)
+    clients = hyprctl.query("clients")
+    same = [c for c in clients if a11y.same_app(pid, c.get("pid"))]
+    if len(same) == 1:
+        return same[0]
+    for c in same or clients:
+        try:
+            got = _tree_frame(c)
+        except a11y.A11yError:
+            continue
+        if isinstance(got, str):
+            continue
+        _bus, frame, _exact = got
+        if a11y.is_descendant(bus, (svc, path), frame):
+            return c
+    raise ValueError(
+        f"no window holds ref {ref!r}: it may be another app's; pass window= or call "
+        "ui_find again")
+
+
 def _expect_control(control: dict[str, Any], expect_name: str, expect_role: str) -> None:
     """Refuse unless the control still is the one expected, read LIVE now: a
     name (substring, folded as ui_tree folds) and a role (substring of the
@@ -2389,15 +2418,22 @@ def _expect_control(control: dict[str, Any], expect_name: str, expect_role: str)
 
 
 def _guard_modal(
-    bus: a11y.Bus | None, frame: tuple[str, str] | None,
     client: dict[str, Any], control: dict[str, Any],
+    bus: a11y.Bus | None = None, frame: tuple[str, str] | None = None,
 ) -> None:
     """Refuse acting outside a modal dialog: one up in the window holds its
     input wherever the target is. `bus` and `frame` are the read that found
-    the control; with none there is nothing to scope (a mark's stored
-    reference has no frame)."""
+    the control; a press from a recalled read or a mark has none, so they
+    are resolved from the window here."""
     if bus is None or frame is None:
-        return
+        try:
+            bus = bus or a11y.connect()
+            got = _tree_frame(client)
+        except a11y.A11yError:
+            return  # no tree to scope; the action itself reports that
+        if isinstance(got, str):
+            return
+        _bus, frame, _exact = got
     modal = a11y.modal_dialog(bus, frame)
     if modal is None:
         return
@@ -2427,8 +2463,17 @@ def _after_state(control: dict[str, Any]) -> str:
         return ""
     if not reading:
         return ""
-    return "now: " + ", ".join(
-        f"{k}={str(v).lower() if isinstance(v, bool) else repr(v)}" for k, v in reading.items())
+    return "now: " + ", ".join(f"{k}={_shown(v)}" for k, v in reading.items())
+
+
+def _shown(value: Any) -> str:
+    """A read-back value on the result line, which the journal keeps: text
+    only as its length, as typed text is recorded."""
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, str):
+        return f"<{len(value)} chars>"
+    return repr(value)
 
 
 # Hyprland's modifier names for sendshortcut, from input.MODS' wtype names
@@ -4335,7 +4380,7 @@ def assert_state(
         got = _tree_frame(client)
         if isinstance(got, str):
             return answer(False, {"window": client["address"], "tree": got}, got)
-        bus, frame, _exact = got
+        bus, frame, exact = got
         report: dict[str, Any] = {}
         elements, cut = a11y.find_elements(
             bus, frame[0], frame[1], name=name, actionable=False, max_results=20,
@@ -4343,21 +4388,28 @@ def assert_state(
     except a11y.A11yError as exc:
         return answer(False, {"window": client["address"], "error": str(exc)},
                       f"accessibility read failed: {exc}")
-    exact = [e for e in elements if a11y.same_name(e["name"], name)] or elements
-    if not exact:
+    found = [e for e in elements if a11y.same_name(e["name"], name)] or elements
+    if not found:
         evidence = {"window": client["address"], "matches": 0, "truncated": cut,
-                    "nearest": report.get("near") or []}
+                    "proven": exact is not None, "nearest": report.get("near") or []}
         detail = f"no control named like {name!r} in {cls}"
         if cut:
             detail += " (the read stopped early, so absence is not proven)"
+        elif exact is None:
+            detail += " (its tree cannot be proven to be this window's, so absence is not)"
         if evidence["nearest"]:
             detail += f"; nearest: {evidence['nearest']}"
-        return answer(False, evidence, detail)
-    e = exact[0]
-    known = a11y.flags(e.get("states") or frozenset())
-    evidence = {"window": client["address"], "role": e["role"], "name": e["name"], **known}
+        return answer(condition == "ui_absent" and not cut and exact is not None,
+                      evidence, detail)
+    e = found[0]
+    known = a11y.flags(e.get("states") or frozenset(), e.get("_role", -1))
+    evidence = {"window": client["address"], "role": e["role"], "name": e["name"],
+                "proven": exact is not None, **known}
     if "value" in e and not isinstance(e["value"], str):
         evidence["value"] = e["value"]
+    if exact is None:
+        return answer(False, evidence, "the tree cannot be proven to be this window's: another "
+                                       "window of the app could match it")
     if condition == "ui_absent":
         return answer(False, evidence, f"{e['role']} {e['name']!r} is there")
     if condition == "ui_present":
@@ -4750,7 +4802,7 @@ def _ui_wait(
                 if found and not gone:
                     e = next((e for e in found if a11y.same_name(e["name"], match)),
                              found[0])
-                    last_seen = a11y.flags(e.get("states") or frozenset())
+                    last_seen = a11y.flags(e.get("states") or frozenset(), e.get("_role", -1))
                     if last_seen.get(want):
                         hit = _ui_wait_hit([e], match, now, proven)
                         hit[want] = True

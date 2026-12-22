@@ -14,7 +14,7 @@ description: >
   omarchy skill), and not for web pages when a browser tool is available.
 license: MIT
 compatibility: Linux with a running Hyprland session and the hypranium CLI on PATH (AUR hypranium, uv tool install hypranium, or pipx install hypranium). Needs grim and wtype; ui, marks and click_ui need an AT-SPI bus; marks needs imagemagick.
-allowed-tools: Bash(hypranium doctor:*) Bash(hypranium desktop:*) Bash(hypranium screenshot:*) Bash(hypranium zoom:*) Bash(hypranium ui:*) Bash(hypranium marks:*) Bash(hypranium binds:*) Bash(hypranium wait_for:*) Bash(hypranium wait-for:*) Bash(hypranium --help) Read
+allowed-tools: Bash(hypranium doctor:*) Bash(hypranium desktop:*) Bash(hypranium screenshot:*) Bash(hypranium zoom:*) Bash(hypranium ui:*) Bash(hypranium ui_find:*) Bash(hypranium marks:*) Bash(hypranium binds:*) Bash(hypranium wait_for:*) Bash(hypranium wait-for:*) Bash(hypranium assert_state:*) Bash(hypranium --help) Read
 metadata:
   author: emilegend450
   version: "0.1.0"

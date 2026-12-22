@@ -34,7 +34,7 @@
         },
         {
           "name": "HYPRANIUM_READONLY",
-          "description": "Set to 1 to expose only the observation tools (desktop_state, screen_shot, screen_zoom, ui_tree, marks, binds, ui_wait, health_check). The agent can see and narrate but cannot click, type, or launch.",
+          "description": "Set to 1 to expose only the observation tools (desktop_state, screen_shot, screen_zoom, ui_tree, ui_find, marks, binds, ui_wait, assert_state, health_check). The agent can see and narrate but cannot click, type, or launch.",
           "default": "0"
         },
         {

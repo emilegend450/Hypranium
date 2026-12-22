@@ -1079,10 +1079,13 @@ server; for agents that run commands). Observation, works in read-only mode:
              [--out PATH]
   zoom X Y [--shot sN] [--size WxH] [--window ADDR] [--stable] [--lossless] [--out PATH]
   ui [--window ADDR] [--name TEXT] [--all]
+  ui_find [--window ADDR] [--name TEXT] [--role ROLE] [--all] [--offset N]
   marks [--window ADDR] [--name TEXT] [--out PATH]
   binds
   wait_for EVENT [--match TEXT] [--timeout S]
-  wait_for ui --match NAME [--window ADDR] [--gone] [--timeout S]
+  wait_for ui --match NAME [--window ADDR] [--gone] [--state STATE] [--timeout S]
+  assert_state CONDITION [--target WHAT] [--window ADDR] [--name TEXT] [--shot sN]
+                 (exit 4 when the condition does not hold)
 Acting (refused with exit 3 under HYPRANIUM_READONLY; all take --dry-run, which
 rehearses; all but launch and clipboard take --then none|desktop|ui|screenshot,
 which appends the effect; pointer, keyboard and click_ui take --allow-auth):
@@ -1092,7 +1095,8 @@ which appends the effect; pointer, keyboard and click_ui take --allow-auth):
           hold a button across steps: in a sequence only)
   keyboard type TEXT|- [--window ADDR] | key COMBO [--window ADDR]
   click_ui NAME [--window ADDR] [--index I] [--button B] [--double]   or   click_ui --mark N
-           either one also takes --value N or --text TEXT|- to set the control instead
+           or --ref REF (from ui_find); either one also takes --value N or --text TEXT|-
+           to set the control instead, and --expect-name/--expect-role to verify it first
   hypr workspace WS | focus_window ADDR | move_window ADDR WS | close_window ADDR
        | fullscreen [ADDR] | maximize [ADDR] | toggle_floating [ADDR] | toggle_pin [ADDR]
        | place_window ADDR X Y | resize_window ADDR W H | center_window ADDR

@@ -63,6 +63,9 @@ def wired(monkeypatch):
     monkeypatch.setattr(srv.hyprctl, "dispatch", lambda *a: s["dispatch"].append(a))
     monkeypatch.setattr(srv.hinput, "click", lambda *a, **k: s["clicks"].append(a))
     monkeypatch.setattr(srv.a11y, "connect", lambda: object())
+    # the modal scope resolves a frame when the read gave none (no_live_modal
+    # keeps the dialog check itself answer None)
+    monkeypatch.setattr(srv, "_tree_frame", lambda client: ("svc", "/frame", "/frame"))
     monkeypatch.setattr(srv.a11y, "value_reading",
                         lambda bus, svc, path: dict(s["span"]) if path == "/slider" else None)
     monkeypatch.setattr(srv.a11y, "text_field_role",

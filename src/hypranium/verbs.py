@@ -35,7 +35,8 @@ from typing import Any
 
 from hypranium import __version__, env
 
-OBSERVE = ("desktop", "screenshot", "zoom", "ui", "marks", "binds", "wait_for")
+OBSERVE = ("desktop", "screenshot", "zoom", "ui", "ui_find", "marks", "binds", "wait_for",
+           "assert_state")
 ACT = ("pointer", "keyboard", "click_ui", "hypr", "launch", "use_bind", "sequence")
 OWNER = ("doctor", "init", "stop", "journal", "replay", "skill", "a11y")
 ALIASES = {"click-ui": "click_ui", "use-bind": "use_bind", "wait-for": "wait_for"}
@@ -50,6 +51,12 @@ WAIT_EVENTS = (
     "layer_open", "layer_close", "urgent", "screencast",
     "scratchpad", "fullscreen", "monitor_added", "monitor_removed", "keyboard_layout",
     "config_reload", "ui",
+)
+WAIT_STATES = ("present", "gone", "enabled", "checked", "focused")
+ASSERTIONS = (
+    "window_exists", "window_focused", "workspace_active",
+    "ui_present", "ui_absent", "ui_enabled", "ui_checked", "ui_focused",
+    "shot_fresh",
 )
 
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_REFUSED, EXIT_NORESULT = 0, 1, 2, 3, 4
@@ -136,6 +143,15 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--offset", type=int, default=_S, metavar="N",
                    help="start at element N: a 'more follow' note names the next one")
 
+    v = verb("ui_find", "search a window's controls by name and role")
+    v.add_argument("--window", default=_S, metavar="ADDR")
+    v.add_argument("--name", default=_S, metavar="TEXT", help="substring of the control's name")
+    v.add_argument("--role", default=_S, metavar="ROLE", help="substring of its role name")
+    v.add_argument("--all", action="store_true", default=_S,
+                   help="include controls that are not actionable (labels, panels)")
+    v.add_argument("--offset", type=int, default=_S, metavar="N",
+                   help="start at element N: a 'more follow' note names the next one")
+
     v = verb("marks", "the window with its controls numbered, plus the legend")
     v.add_argument("--window", default=_S, metavar="ADDR")
     v.add_argument("--name", default=_S, metavar="TEXT")
@@ -151,6 +167,17 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--window", default=_S, metavar="ADDR", help="ui: the window to read")
     v.add_argument("--gone", action="store_true", default=_S,
                    help="ui: wait until no control has the name")
+    v.add_argument("--state", choices=WAIT_STATES, default=_S, metavar="STATE",
+                   help="ui: wait for this state of the control (" + "|".join(WAIT_STATES) + ")")
+
+    v = verb("assert_state", "check one stated condition and report the evidence")
+    v.add_argument("condition", choices=ASSERTIONS, metavar="CONDITION",
+                   help="what to prove: " + ", ".join(ASSERTIONS))
+    v.add_argument("--target", default=_S, metavar="WHAT",
+                   help="the window address, or workspace, to check")
+    v.add_argument("--window", default=_S, metavar="ADDR", help="ui_*: the window to read")
+    v.add_argument("--name", default=_S, metavar="TEXT", help="ui_*: the control's name")
+    v.add_argument("--shot", default=_S, metavar="sN", help="shot_fresh: a capture id")
 
     v = verb("pointer", "move, click, drag or scroll in global coordinates")
     ps = v.add_subparsers(dest="action", metavar="ACTION")
@@ -221,6 +248,12 @@ def build_parser() -> argparse.ArgumentParser:
                       help="set a slider or spin button to N, in the units ui reports")
     sets.add_argument("--text", default=_S, metavar="TEXT",
                       help="replace a text field's whole contents; '-' reads stdin")
+    v.add_argument("--ref", default=_S, metavar="REF",
+                   help="a control from ui_find, instead of NAME")
+    v.add_argument("--expect-name", dest="expect_name", default=_S, metavar="TEXT",
+                   help="refuse unless the live control's name contains this")
+    v.add_argument("--expect-role", dest="expect_role", default=_S, metavar="ROLE",
+                   help="refuse unless the live control's role contains this")
     acting(v, auth=True)
     placement(v)
 
@@ -383,7 +416,7 @@ def normalize(verb: str, ns: argparse.Namespace) -> tuple[dict[str, Any], dict[s
                         "--lossless, or name the file .png")
         if want == "png" and verb != "marks":
             d["lossless"] = True  # the name asks for PNG, so capture PNG
-    if verb == "ui":
+    if verb in ("ui", "ui_find"):
         if d.pop("all", False):
             d["actionable"] = False
     elif verb == "wait_for":
@@ -418,8 +451,8 @@ def normalize(verb: str, ns: argparse.Namespace) -> tuple[dict[str, Any], dict[s
         if "text" in d:
             d["text"] = _stdin_text(d["text"])
     elif verb == "click_ui":
-        if ("name" in d) == ("mark" in d):
-            raise Usage("pass NAME or --mark N, not both, not neither")
+        if sum(k in d for k in ("name", "mark", "ref")) != 1:
+            raise Usage("pass NAME, --mark N or --ref REF, exactly one")
         if "text" in d:
             d["text"] = _stdin_text(d["text"])
     elif verb == "launch":
@@ -646,6 +679,10 @@ def exit_for(tool: str, result: Any) -> int:
         if tool == "sequence" and ": stopped after" in result.split("\n", 1)[0]:
             return EXIT_NORESULT
         return EXIT_OK
+    if tool == "assert_state" and isinstance(result, dict) and result.get("ok") is False:
+        return EXIT_NORESULT  # the condition did not hold: a result, not an error
+    if tool == "assert_state" and isinstance(result, dict) and result.get("ok") is False:
+        return EXIT_NORESULT  # the condition did not hold: a result, not an error
     if isinstance(result, list) and result and _is_block(result[0]):
         head = getattr(result[0], "text", "") or ""
         if tool == "click_ui" and (" is ambiguous (" in head or head.startswith("no matching ")):

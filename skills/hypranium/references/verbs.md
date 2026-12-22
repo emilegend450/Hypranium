@@ -12,7 +12,7 @@ Bare `hypranium` (or `hypranium serve`) runs the MCP stdio server instead.
 ## Contents
 
 - [Conventions](#conventions): output, `--json`, errors, exit codes, captures, stdin, shared flags, bounds
-- Observation (work in read-only mode): [desktop](#desktop), [screenshot](#screenshot), [zoom](#zoom), [ui](#ui), [marks](#marks), [binds](#binds), [wait_for](#wait_for)
+- Observation (work in read-only mode): [desktop](#desktop), [screenshot](#screenshot), [zoom](#zoom), [ui](#ui), [ui_find](#ui_find), [marks](#marks), [binds](#binds), [wait_for](#wait_for), [assert_state](#assert_state)
 - Acting (exit 3 under HYPRANIUM_READONLY): [pointer](#pointer), [keyboard](#keyboard), [click_ui](#click_ui), [hypr](#hypr), [launch](#launch), [use_bind](#use_bind), [sequence](#sequence), [clipboard](#clipboard)
 - Owner (the human's tools, not the agent's): [doctor](#doctor), [init](#init), [stop](#stop), [journal](#journal), [replay](#replay), [skill](#skill), [a11y](#a11y), [serve and --version](#serve-and---version)
 
@@ -265,6 +265,26 @@ it does not get further. When no control matches a name, a named element
 of another role that has an accessibility action (a web app's list row) is
 listed with that action's name, as `action=`.
 
+## ui_find
+
+```
+hypranium ui_find [--window ADDR] [--name TEXT] [--role ROLE] [--all] [--offset N]
+```
+
+Searches a window's accessibility tree by name and/or role, both
+substrings, case-insensitive (`--role button` finds push and toggle
+buttons). `--all` includes non-interactive roles. One of `--name` or
+`--role` is required: without one this would list the whole tree, which
+`ui` does. Each match carries what `ui` reports plus a `ref`:
+
+```
+[0] push button "Save" @1204,88 ref=:1.42|/org/a11y/atspi/accessible/7
+```
+
+Pass that `ref` to `click_ui --ref` to target that exact object, with
+`--expect-name`/`--expect-role` to verify it first. A miss lists the
+nearest names, and a walk cut short at 6000 elements says so.
+
 ## marks
 
 ```
@@ -324,8 +344,11 @@ past Hyprland's bind matcher, or are refused when they would reach a bind.
 
 ```
 hypranium wait_for EVENT [--match TEXT] [--timeout S]        (alias: wait-for)
-hypranium wait_for ui --match NAME [--window ADDR] [--gone] [--timeout S]
+hypranium wait_for ui --match NAME [--window ADDR] [--gone] [--state STATE] [--timeout S]
 ```
+
+`--state` (ui only): `present` (the default), `gone`, `enabled`, `checked`
+or `focused`, read live from the control; `--gone` is `--state gone`.
 
 `EVENT`: `window_open`, `window_close`, `workspace`, `title_change`,
 `layer_open`, `layer_close` (layer-shell surfaces such as launchers and
@@ -400,6 +423,22 @@ that arrived after the agent's last action answers at once with `already:
 true` (an event from before that action never does), and other tool calls
 run while it waits. Use this instead of `sleep` after launches, launcher
 binds and page loads.
+
+## assert_state
+
+```
+hypranium assert_state CONDITION [--target WHAT] [--window ADDR] [--name TEXT] [--shot sN]
+```
+
+Checks one stated condition once and prints the evidence, as
+`ok=true|false evidence={...} detail="..."` - never a bare boolean, and a
+false answer is a result, not an error (exit 4).
+
+`CONDITION`: `window_exists` / `window_focused` (`--target`: a window
+address, "" = the active one), `workspace_active` (`--target`: a workspace),
+`ui_present` / `ui_absent` / `ui_enabled` / `ui_checked` / `ui_focused`
+(`--window`, `--name`), `shot_fresh` (`--shot`: a capture id; fresh means
+its window still exists and has not moved, resized or left the screen).
 
 ## pointer
 
@@ -600,8 +639,16 @@ first.
 ```
 hypranium click_ui NAME [--window ADDR] [--index I] [--button B] [--double] [--allow-auth]   (alias: click-ui)
 hypranium click_ui --mark N [--button B] [--double] [--allow-auth]
-hypranium click_ui NAME|--mark N [--window ADDR] [--index I] --value N | --text TEXT|- [--allow-auth]
+hypranium click_ui NAME|--mark N|--ref REF [--window ADDR] [--index I] --value N | --text TEXT|- [--allow-auth]
+hypranium click_ui NAME|--mark N|--ref REF --expect-name TEXT --expect-role ROLE
 ```
+
+`--ref` takes a reference from `ui_find` (and finds its window when
+`--window` is left out). `--expect-name` and `--expect-role` are verified
+against the live control before anything happens: a mismatch refuses, naming
+what was expected and what is there now. A modal dialog in the window scopes
+the action: acting outside it is refused. A password field's contents are
+never read back.
 
 Plus `--background` / `--foreground`, `--then`, `--dry-run`, `--json`. Exactly one of `NAME` or `--mark`.
 `NAME` is matched against the window's accessible names, exact match

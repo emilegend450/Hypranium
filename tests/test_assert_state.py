@@ -74,6 +74,21 @@ def test_a_control_that_is_not_there_is_a_result_with_evidence(wired):
     out = srv.assert_state("ui_present", window="0xw", name="Nope")
     assert out["ok"] is False
     assert out["evidence"]["matches"] == 0 and "no control named like 'Nope'" in out["detail"]
+    # absence is what ui_absent asserts: the same read answers it true
+    out = srv.assert_state("ui_absent", window="0xw", name="Nope")
+    assert out["ok"] is True and out["evidence"]["matches"] == 0
+
+
+def test_absence_is_not_proven_by_a_cut_short_read(wired):
+    wired.setattr(srv.a11y, "find_elements", lambda *a, **k: ([], True))
+    out = srv.assert_state("ui_absent", window="0xw", name="Nope")
+    assert out["ok"] is False and "absence is not proven" in out["detail"]
+
+
+def test_an_unproven_frame_asserts_nothing(wired):
+    wired.setattr(srv, "_proven_frame", lambda bus, client, app: None)
+    out = srv.assert_state("ui_present", window="0xw", name="Save")
+    assert out["ok"] is False and out["evidence"]["proven"] is False
 
 
 def test_enabled_checked_focused_read_the_states(wired):

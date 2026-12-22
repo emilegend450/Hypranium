@@ -34,6 +34,7 @@ def wired(monkeypatch):
     monkeypatch.setattr(srv.a11y, "element_now", lambda bus, svc, path: {
         "name": "Save", "role_num": 43, "role": "push button",
         "states": frozenset({8, 24, 25, 30}), "extent": (10, 20, 80, 40)})
+    monkeypatch.setattr(srv.a11y, "field_role", lambda bus, svc, path: None)
     return monkeypatch
 
 
@@ -118,3 +119,47 @@ def test_a_ref_parses_into_service_and_path():
     assert srv._parse_ref(":1.5|/save") == (":1.5", "/save")
     with pytest.raises(ValueError, match="malformed ref"):
         srv._parse_ref("nonsense")
+
+
+def test_a_ref_that_no_longer_resolves_refuses(wired):
+    wired.setattr(srv.a11y, "element_now", lambda bus, svc, path: None)
+    with pytest.raises(ValueError, match="no longer resolves"):
+        srv.click_ui(ref=":1.5|/save", window="0xw")
+
+
+def test_a_ref_from_another_window_refuses(wired):
+    wired.setattr(srv.a11y, "is_descendant", lambda bus, node, ancestor, depth=64: False)
+    with pytest.raises(ValueError, match="not a control of 0xw"):
+        srv.click_ui(ref=":1.5|/save", window="0xw")
+
+
+def test_a_ref_outside_the_window_rect_refuses(wired):
+    wired.setattr(srv.a11y, "is_descendant", lambda bus, node, ancestor, depth=64: True)
+    wired.setattr(srv.a11y, "element_now", lambda bus, svc, path: {
+        "name": "Save", "role_num": 43, "role": "button",
+        "states": frozenset(), "extent": (10_000, 20, 80, 40)})
+    with pytest.raises(ValueError, match="lies outside"):
+        srv.click_ui(ref=":1.5|/save", window="0xw")
+
+
+def test_a_ref_finds_its_window_by_process(wired):
+    class Conn(FakeBus):
+        def conn_pid(self, svc):
+            return 42  # the one window client's pid
+
+    assert srv._window_of_ref(Conn(), ":1.5", "/save", ":1.5|/save")["address"] == "0xw"
+
+
+def test_the_modal_guard_resolves_a_missing_frame(wired):
+    # a recalled read or a mark gives the guard no frame: it resolves one
+    wired.setattr(srv.a11y, "modal_dialog", lambda bus, frame: dict(MODAL))
+    wired.setattr(srv.a11y, "is_descendant", lambda *a, **k: False)
+    with pytest.raises(srv.trust.TrustError, match="modal dialog is open"):
+        srv._guard_modal({"address": "0xw", "class": "yad", "at": [0, 0], "size": [10, 10]},
+                         {"_svc": ":1.5", "_path": "/x"})
+
+
+def test_the_after_state_keeps_text_to_its_length(wired):
+    wired.setattr(srv.a11y, "current_value", lambda bus, svc, path: {"value": "a secret"})
+    out = srv._after_state({"_svc": "s", "_path": "/p"})
+    assert "secret" not in out and "<8 chars>" in out

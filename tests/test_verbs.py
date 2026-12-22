@@ -218,9 +218,11 @@ def test_json_and_dry_run_are_accepted_after_the_action_word():
 
 
 def test_click_ui_needs_exactly_one_target_as_a_usage_error(capsys):
-    for argv in (["click_ui"], ["click_ui", "Save", "--mark", "2"]):
+    for argv in (["click_ui"], ["click_ui", "Save", "--mark", "2"],
+                 ["click_ui", "--ref", ":1.5|/a", "--mark", "2"]):
         assert verbs.main(argv) == verbs.EXIT_USAGE
-        assert "hypranium: usage: pass NAME or --mark N" in capsys.readouterr().err
+        assert ("hypranium: usage: pass NAME, --mark N or --ref REF, exactly one"
+                in capsys.readouterr().err)
     assert verbs.main(["sequence", "[]"]) == verbs.EXIT_USAGE
     assert "at least one step" in capsys.readouterr().err
 
@@ -874,3 +876,31 @@ def test_value_and_text_together_are_a_usage_error(capsys):
 def test_a_set_is_a_delivered_action():
     assert verbs.exit_for("click_ui", "set slider 'Volume' to 40 through its ...") == 0
     assert verbs.exit_for("click_ui", "replaced the text of text 'City' with 6 ...") == 0
+
+
+def test_ui_find_verb(stub):
+    calls = stub("ui_find", [])
+    assert verbs.main(["ui_find", "--name", "Save", "--all", "--offset", "60"]) == verbs.EXIT_OK
+    assert calls[-1] == ("ui_find", {"name": "Save", "actionable": False, "offset": 60})
+
+
+def test_wait_for_takes_a_state(stub):
+    calls = stub("wait_for", "timeout: nothing")
+    assert verbs.main(["wait_for", "ui", "--match", "Save", "--state", "enabled"]) \
+        == verbs.EXIT_NORESULT
+    assert calls[-1] == ("wait_for", {"event": "ui", "match": "Save", "state": "enabled"})
+
+
+def test_click_ui_takes_a_ref_and_an_expected_identity(stub):
+    calls = stub("click_ui", "pressed push button 'Save'")
+    assert verbs.main(["click_ui", "--ref", ":1.5|/save", "--expect-name", "Save",
+                       "--expect-role", "button"]) == verbs.EXIT_OK
+    assert calls[-1] == ("click_ui", {"ref": ":1.5|/save", "expect_name": "Save",
+                                     "expect_role": "button"})
+
+
+def test_assert_state_exits_4_when_the_condition_does_not_hold(stub):
+    stub("assert_state", {"ok": False, "evidence": {}, "detail": "not there"})
+    assert verbs.main(["assert_state", "ui_present", "--name", "Nope"]) == verbs.EXIT_NORESULT
+    stub("assert_state", {"ok": True, "evidence": {}, "detail": "there"})
+    assert verbs.main(["assert_state", "ui_present", "--name", "Save"]) == verbs.EXIT_OK

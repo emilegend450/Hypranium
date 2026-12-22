@@ -1717,3 +1717,62 @@ def test_the_scroll_bars_are_the_showing_vertical_ones_with_a_value():
     bus.prop = prop
     assert a11y.scroll_bars(bus, *F) == [{"svc": "app", "path": "/v", "extent": (780, 40, 12, 512),
                                           "value": 100.0, "min": 0.0, "max": 900.0}]
+
+
+# --- modal scope, ancestry and the named state flags -----------------------------
+
+
+REAL_MODAL = a11y.modal_dialog  # before the suite's no-live-modal stub
+
+
+def test_a_showing_modal_dialog_is_found(monkeypatch):
+    monkeypatch.setattr(a11y, "modal_dialog", REAL_MODAL)
+    bus, root = _tree()
+    bus.nodes[("app", "/frame")].update(states={16, 25})  # modal, showing
+    assert a11y.modal_dialog(bus, root) == {
+        "svc": "app", "path": "/frame", "role": "frame", "name": "dialog"}
+
+
+def test_a_modal_that_is_not_showing_is_not_scoping(monkeypatch):
+    monkeypatch.setattr(a11y, "modal_dialog", REAL_MODAL)
+    bus, root = _tree()
+    bus.nodes[("app", "/frame")].update(states={16})  # modal, hidden
+    assert a11y.modal_dialog(bus, root) is None
+    bus.nodes[("app", "/frame")].update(states={25})  # showing, not modal
+    assert a11y.modal_dialog(bus, root) is None
+
+
+def test_descendant_by_the_parent_chain():
+    bus, root = _tree()
+    bus.nodes[("app", "/save")]["parent"] = ["app", "/frame"]
+    bus.nodes[("app", "/frame")]["parent"] = ["app", "/root"]
+    bus.nodes[("app", "/root")]["parent"] = ["app", "/root"]
+    assert a11y.is_descendant(bus, ("app", "/save"), ("app", "/frame"))
+    assert a11y.is_descendant(bus, ("app", "/save"), ("app", "/save"))
+    assert not a11y.is_descendant(bus, ("app", "/save"), ("app", "/cancel"))
+
+
+def test_role_label_names_numbers():
+    assert a11y.role_label(43) == "button"
+    assert a11y.role_label(7) == "check box"
+    assert a11y.role_label(9999) == ""
+
+
+def test_flags_agree_with_element_value_on_checked():
+    assert a11y.flags({4}, 43)["checked"] is True
+    assert a11y.flags({20}, 62)["checked"] is True  # a pressed toggle button
+    assert a11y.flags({20}, 43)["checked"] is False  # a pressed button is not checked
+    assert a11y.flags({24}) == {"enabled": True, "checked": False, "focused": False}
+    assert a11y.flags({12})["focused"] is True
+
+
+def test_a_role_filter_reaches_the_field_a_label_names():
+    bus, root = _tree()
+    field = ("app", "/city")
+    bus.nodes[("app", "/label")].update(relations=[(1, [field])])  # LABEL_FOR
+    bus.nodes[field] = {"role": 79, "role_name": "entry", "name": "",
+                        "extent": (10, 40, 100, 20), "states": ALL_STATES | {7},
+                        "children": []}
+    els, _ = a11y.find_elements(bus, *root, name="Some label", role="entry",
+                                actionable=False)
+    assert [e["path"] for e in els] == ["/city"]

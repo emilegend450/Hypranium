@@ -753,12 +753,14 @@ def _percent(current: float, low: float, high: float) -> dict[str, int]:
     return {"percent": round(pct)} if math.isfinite(pct) else {}
 
 
-def flags(states: set[int] | frozenset[int]) -> dict[str, bool]:
-    """The states a caller asks about by name. `enabled` also takes SENSITIVE,
-    which toolkits set instead of ENABLED (as _clickable_now does)."""
+def flags(states: set[int] | frozenset[int], role_num: int = -1) -> dict[str, bool]:
+    """The states a caller asks about by name, as element_value reads them:
+    `enabled` also takes SENSITIVE (toolkits set it instead of ENABLED), and
+    `checked` takes PRESSED for a checkable role (a toggle button)."""
     return {
         "enabled": _STATE_ENABLED in states or _STATE_SENSITIVE in states,
-        "checked": _STATE_CHECKED in states,
+        "checked": _STATE_CHECKED in states
+        or (_STATE_PRESSED in states and role_num in _CHECKABLE_ROLES),
         "focused": _STATE_FOCUSED in states,
     }
 
@@ -1076,8 +1078,6 @@ def find_elements(
         nm = walk.name((svc, path))
         if match is not None and nm and role_num in _NEAR_ROLES and len(near) < _NEAR_MAX:
             near.setdefault(nm[:200], None)
-        if role and role.casefold() not in role_label(role_num).casefold():
-            continue
         if (match is not None and not match(nm)) or (svc, path) in seen:
             continue
         if match is not None and role_num == _LABEL_ROLE:
@@ -1088,6 +1088,9 @@ def find_elements(
             if len(results) >= max_results:
                 break
             for field in _labelled_fields(bus, svc, path, nm, seen):
+                # a role filter is for the field, not for the label naming it
+                if role and role.casefold() not in str(field["role"]).casefold():
+                    continue
                 seen.add((field["svc"], field["path"]))
                 if node in transforms:
                     # a label and its field share a document, and the
@@ -1097,6 +1100,8 @@ def find_elements(
                 order.append(position)
             if actionable:
                 continue  # the label itself is not something to click
+        if role and role.casefold() not in role_label(role_num).casefold():
+            continue
         editable = role_num in _TEXT_ROLES and _STATE_EDITABLE in walk.states(node)
         if actionable and role_num not in ACTIONABLE_ROLE_NUMS and not editable:
             # a name can still find a control in a role the list leaves out (a
@@ -1247,6 +1252,7 @@ def _elements(bus: Bus, cands: list[tuple[str, str, int, str]]) -> list[dict[str
             # as read, for a later check that the element is still this one
             "states": frozenset(states),
             "raw_extent": extents,
+            "_role": role,
         })
     return out
 
@@ -1461,6 +1467,7 @@ def _element(
         and _STATE_EDITABLE in states,
         "states": frozenset(states),
         "raw_extent": ext,
+        "_role": role_num,
     }
 
 
