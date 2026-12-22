@@ -37,6 +37,16 @@ def _runtime_dir() -> Path:
     return Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
 
 
+def host_runtime_dir() -> Path:
+    """The runtime dir of the process that started this one: the human's,
+    even while a nested desktop has replaced XDG_RUNTIME_DIR. What must stay
+    visible to them (the activity beacon, `hypranium stop`, the browser
+    bridge's socket) lives there. This branch has no nested session yet, so
+    the current dir is the host's; m2's nested launcher keeps the original in
+    its saved environment."""
+    return _runtime_dir()
+
+
 def discover_hyprland_instance(runtime: Path) -> str | None:
     hypr = runtime / "hypr"
     if not hypr.is_dir():

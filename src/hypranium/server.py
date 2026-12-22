@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 import traceback
+import urllib.parse
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Literal, NoReturn, get_args
@@ -4531,6 +4532,11 @@ def browser_act(
     if acting:
         trust.guard_seat()
         trust.guard_session_lock(True, False)
+    if trust._explicit_scope() is not None:
+        # a browser tab is not a window, so no scope can hold it (guard_use_bind)
+        raise trust.TrustError(
+            "HYPRANIUM_CONFINE is set, and a browser tab cannot be held to a window "
+            "scope, so browser actions are refused; read with tabs and snapshot")
     if action == "activate" and bg.mode() == bg.GUARANTEE:
         bg.refuse("'activate' brings a browser tab forward and the browser takes the "
                   "human's focus, which can switch their workspace to it",
@@ -4553,8 +4559,12 @@ def browser_act(
             tab = _browser_snaps[snapshot][1]
     if action in ("close", "back", "forward", "activate") and not tab:
         raise ValueError(f"{action} needs `tab`, an id from tabs")
-    if action == "open" and not url:
-        raise ValueError("open needs `url`")
+    if action == "open":
+        if not url:
+            raise ValueError("open needs `url`")
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            raise ValueError("url must be an http or https address")
     if action == "scroll" and direction not in ("up", "down", "top", "bottom"):
         raise ValueError("direction must be up, down, top or bottom")
     if acting and journal.dry_run():
@@ -4590,8 +4600,13 @@ def browser_act(
             if action == "open":
                 return f"opened tab {client.open(url)} in the background, not brought forward"
             if action == "activate":
+                seat = _seat_now()
                 client.activate(tab)
-                return f"brought {label} forward and focused its window"
+                trust.remember_seat()  # our own activation moved the seat on purpose
+                untouched, warning = _seat_report(seat)
+                return (f"brought {label} forward and focused its window"
+                        + (" (the human's focus was untouched)" if untouched else "")
+                        + warning)
             if action == "close":
                 client.close_tab(tab)
                 return f"closed {label}"
@@ -4625,8 +4640,21 @@ def browser_eval(
     'screenshot' captures the page as a PNG (image or saved file, as
     `screen_shot`); 'navigate' opens `url` and waits for the load event.
     `target` is an id, or a unique piece of a title or url. `host` is
-    loopback only; `timeout` bounds the whole call (default 10s)."""
+    loopback only; `timeout` bounds the whole call (default 10s). The port's
+    listener is checked to be a Chromium-based browser, and `targets`
+    reports its pid and `user_data_dir`: point it at a browser you started
+    yourself (a fresh --user-data-dir), since any local page could be
+    behind the port. `evaluate` is arbitrary code in that page and can read
+    what it holds, password fields included, which the auth guard cannot
+    vet: it is an acting tool, guarded like the others, not a safe read."""
     safety.touch(f"browser_eval:{action}")
+    if action in ("evaluate", "navigate"):
+        trust.guard_seat()
+        trust.guard_session_lock(True, False)
+        if bg.mode() == bg.GUARANTEE:
+            bg.refuse("evaluating or navigating in the human's browser can change what "
+                      "they see, and background mode is GUARANTEED",
+                      "targets, console and screenshot still read the page")
     out = cdp.run(action, port, host=host, target=target, expression=expression,
                   url=url, seconds=seconds, timeout=timeout)
     if action != "screenshot":

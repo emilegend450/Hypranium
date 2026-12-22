@@ -11,8 +11,9 @@ to icudtl.dat and its .pak resource bundles, whatever the app is called. Most
 are started through a shell wrapper (/usr/bin/code, /usr/bin/obsidian), so a
 script is followed to the binaries it names, two levels deep.
 
-Ported from hypruse (https://github.com/IlyasKhallouki/hypruse), MIT,
-Copyright (c) 2026 Ilyas Khallouki.
+Ported from hypruse as it stands in connorhet's fork
+(https://github.com/connorhet/hypruse), MIT, Copyright (c) 2026 Ilyas
+Khallouki.
 """
 
 from __future__ import annotations

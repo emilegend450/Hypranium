@@ -500,3 +500,97 @@ def test_browser_eval_packages_a_screenshot(monkeypatch, tmp_path):
     assert meta["target"] == "browser" and meta["format"] == "png"
     assert meta["page"] == {"id": "p1"} and meta["bytes"] == 12
     assert len(list(tmp_path.glob("hypranium/shot-*.png"))) == 1
+
+
+# --- deadlines, paths and the remaining guards ----------------------------------
+
+
+def test_the_socket_lives_in_the_host_runtime_dir(monkeypatch, tmp_path):
+    # a nested session replaces XDG_RUNTIME_DIR; the human's Chrome is still
+    # found where the host keeps its runtime files
+    monkeypatch.delenv("HYPRANIUM_BROWSER_DIR", raising=False)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    assert browser.socket_path() == tmp_path / "hypranium" / "browser.sock"
+
+
+def test_a_snapshot_extends_its_deadline_by_the_settle_time(monkeypatch):
+    client = BrowserClient("/nonexistent")
+    seen = {}
+
+    def call(op, args=None, timeout=None):
+        seen.update(op=op, timeout=timeout)
+        return {}
+
+    monkeypatch.setattr(client, "call", call)
+    client.snapshot(settle_ms=2000)
+    assert seen == {"op": "page.snapshot", "timeout": client.timeout + 2.0}
+
+
+def test_a_call_is_bounded_as_a_whole(tmp_path):
+    # a host that trickles one byte at a time: a per-recv timeout would never
+    # fire, the call's own deadline must
+    path = tmp_path / "trickle.sock"
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(path))
+    server.listen(1)
+    stop = threading.Event()
+
+    def serve():
+        conn, _ = server.accept()
+        with conn:
+            conn.sendall(b'{"hello": {}}\n')
+            conn.recv(4096)
+            while not stop.is_set():
+                try:
+                    conn.sendall(b" ")
+                except OSError:
+                    return
+                time.sleep(0.03)
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    client = BrowserClient(path, timeout=5.0)
+    try:
+        started = time.monotonic()
+        with pytest.raises(BrowserError, match="timeout"):
+            client.call("ping", timeout=0.2)
+        assert time.monotonic() - started < 2
+    finally:
+        stop.set()
+        client.close()
+        server.close()
+
+
+def test_confinement_refuses_browser_actions(fake_browser, monkeypatch):
+    from hypranium import server as srv
+    from hypranium import trust
+
+    monkeypatch.setenv("HYPRANIUM_CONFINE", "class:kitty")
+    with pytest.raises(trust.TrustError, match="cannot be held to a window scope"):
+        srv.browser_act("tabs")
+
+
+def test_open_refuses_a_url_the_extension_would(fake_browser):
+    from hypranium import server as srv
+
+    with pytest.raises(ValueError, match="http"):
+        srv.browser_act("open", url="javascript:alert(1)")
+
+
+def test_browser_eval_refuses_acting_under_the_background_guarantee(monkeypatch):
+    from hypranium import server as srv
+    from hypranium import trust
+
+    monkeypatch.setenv("HYPRANIUM_BACKGROUND", "1")
+    monkeypatch.setattr(srv.cdp, "run", lambda *a, **k: pytest.fail("CDP was spoken to"))
+    with pytest.raises(trust.TrustError, match="GUARANTEED"):
+        srv.browser_eval("evaluate", 9222, expression="1")
+
+
+def test_browser_eval_refuses_while_the_session_is_locked(monkeypatch):
+    from hypranium import server as srv
+    from hypranium import trust
+
+    monkeypatch.setattr(srv.trust, "session_locked", lambda: "swaylock")
+    with pytest.raises(trust.TrustError, match="locked"):
+        srv.browser_eval("evaluate", 9222, expression="1")

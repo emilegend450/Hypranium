@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import os
 import socket
 import threading
 import time
@@ -254,6 +255,7 @@ class FakeSession:
 
 def _run_with(monkeypatch, session, **kwargs):
     monkeypatch.setattr(cdp, "list_targets", lambda addr, port, deadline: [PAGE])
+    monkeypatch.setattr(cdp, "owner", lambda port: {"pid": 1})
 
     @contextlib.contextmanager
     def connect(addr, port, target, deadline):
@@ -266,10 +268,12 @@ def _run_with(monkeypatch, session, **kwargs):
 
 def test_targets_lists_what_the_port_has(monkeypatch):
     monkeypatch.setattr(cdp, "list_targets", lambda addr, port, deadline: [PAGE, WORKER])
+    monkeypatch.setattr(cdp, "owner", lambda port: {"pid": 9, "user_data_dir": "/tmp/p"})
     out = cdp.run("targets", 9222)
     assert out["count"] == 2 and out["default"] == "p1"
     assert out["targets"][1] == {"id": "w1", "type": "service_worker", "title": "",
                                 "url": "https://mail/sw"}
+    assert out["browser"] == {"pid": 9, "user_data_dir": "/tmp/p"}
 
 
 def test_evaluate_returns_the_value(monkeypatch):
@@ -341,3 +345,61 @@ def test_the_port_and_action_are_validated():
         cdp.run("evaluate", 9222)
     with pytest.raises(cdp.CdpError, match="needs url"):
         cdp.run("navigate", 9222)
+
+
+# --- staying on the machine ------------------------------------------------------
+
+
+def test_a_redirect_off_the_machine_is_refused():
+    # a DevTools port never redirects; following one would send the request
+    # to a stranger
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+
+    def serve():
+        with contextlib.suppress(Exception):
+            conn, _ = server.accept()
+            conn.recv(4096)
+            conn.sendall(b"HTTP/1.1 302 Found\r\nLocation: http://example.com/x\r\n"
+                         b"Content-Length: 0\r\n\r\n")
+            conn.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(cdp.CdpError, match="refusing a redirect off the machine"):
+            cdp.list_targets("127.0.0.1", port, _deadline())
+    finally:
+        server.close()
+        thread.join(5)
+
+
+def test_the_listening_process_is_found_from_proc():
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    try:
+        assert cdp._listening_pid(server.getsockname()[1]) == os.getpid()
+    finally:
+        server.close()
+
+
+def test_the_port_owner_must_be_a_chromium_browser(monkeypatch):
+    from hypranium import chromium
+
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+    try:
+        monkeypatch.setattr(chromium, "is_chromium_pid", lambda pid: False)
+        with pytest.raises(cdp.CdpError, match="not a Chromium-based browser"):
+            cdp.owner(port)
+        monkeypatch.setattr(chromium, "is_chromium_pid", lambda pid: True)
+        who = cdp.owner(port)
+        assert who["pid"] == os.getpid()
+        assert who["user_data_dir"] == ""  # pytest has no --user-data-dir
+    finally:
+        server.close()

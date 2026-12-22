@@ -33,6 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 ACTIONS = ("targets", "evaluate", "console", "screenshot", "navigate")
@@ -313,6 +314,68 @@ def _authority(addr: str, port: int) -> str:
     return f"[{addr}]:{port}" if ":" in addr else f"{addr}:{port}"
 
 
+def _listening_pid(port: int) -> int | None:
+    """The pid listening on a TCP port, from /proc: the socket's inode in
+    /proc/net/tcp{,6}, then the process holding that inode. None when no
+    process of ours holds it (another user's, or none)."""
+    inodes = set()
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lines = Path(table).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            cells = line.split()
+            # local_address is hex addr:hex port, st 0A is LISTEN
+            if (len(cells) > 9 and cells[3] == "0A"
+                    and cells[1].rsplit(":", 1)[-1] == f"{port:04X}"):
+                inodes.add(cells[9])
+    if not inodes:
+        return None
+    for pid_dir in Path("/proc").iterdir():
+        if not pid_dir.name.isdigit():
+            continue
+        try:
+            fds = list((pid_dir / "fd").iterdir())
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                target = os.readlink(fd)
+            except OSError:
+                continue
+            if target.startswith("socket:[") and target[8:-1] in inodes:
+                return int(pid_dir.name)
+    return None
+
+
+def owner(port: int) -> dict[str, Any]:
+    """Who is listening on the DevTools port, as far as /proc can say: the
+    pid, its executable and its --user-data-dir, so the agent can tell whether
+    this is the browser it started. Refuses a listener that is not
+    Chromium-based. A port held by a process of another user cannot be read,
+    and is reported as unknown rather than guessed at."""
+    from hypranium import chromium
+
+    pid = _listening_pid(port)
+    if pid is None:
+        return {"pid": None,
+                "note": "the listening process could not be read from /proc"}
+    try:
+        exe = os.readlink(f"/proc/{pid}/exe")
+        argv = [a.decode(errors="replace")
+                for a in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") if a]
+    except OSError:
+        return {"pid": pid, "note": "the process exited while it was read"}
+    if not chromium.is_chromium_pid(pid):
+        raise CdpError(f"port {port} is held by pid {pid} ({exe}), which is not a "
+                       "Chromium-based browser; refusing to send it page commands")
+    profile = next((a.split("=", 1)[1] for a in argv if a.startswith("--user-data-dir=")), "")
+    flagged = next((a for a in argv if a.startswith("--remote-debugging-port=")), "")
+    return {"pid": pid, "exe": exe, "user_data_dir": profile,
+            "remote_debugging_port": flagged.split("=", 1)[1] if flagged else ""}
+
+
 def _unreachable(port: int, why: str) -> CdpError:
     return CdpError(
         f"nothing is answering DevTools on 127.0.0.1:{port} ({why}). Launch the browser "
@@ -322,17 +385,33 @@ def _unreachable(port: int, why: str) -> CdpError:
     )
 
 
+class _LoopbackRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only within loopback. A DevTools endpoint never
+    redirects, and following one off the machine would send the request
+    (and whatever the URL carries) to a stranger."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parts = urllib.parse.urlsplit(newurl)
+        if (parts.hostname or "").lower() not in LOCAL_HOSTS:
+            raise urllib.error.HTTPError(
+                newurl, code, f"refusing a redirect off the machine to {newurl}",
+                headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def list_targets(addr: str, port: int, deadline: float) -> list[dict]:
     url = f"http://{_authority(addr, port)}/json/list"
     # An empty ProxyHandler: urllib otherwise honours http_proxy, and this
-    # request must never leave the machine.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    # request must never leave the machine. The redirect handler keeps a
+    # redirect from taking it off the machine either.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                        _LoopbackRedirects())
     try:
         with opener.open(url, timeout=_left(deadline)) as response:
             raw = response.read(LIST_MAX_BYTES + 1)
     except urllib.error.HTTPError as e:
-        raise CdpError(f"port {port} answered HTTP {e.code} for /json/list; it is not a "
-                       "Chrome DevTools endpoint") from e
+        raise CdpError(f"port {port} answered HTTP {e.code} for /json/list "
+                       f"({e.reason}); it is not a Chrome DevTools endpoint") from e
     except urllib.error.URLError as e:
         if isinstance(e.reason, TimeoutError):
             raise _Timeout() from e
@@ -585,13 +664,15 @@ def run(action: str, port: int, *, host: str = "127.0.0.1", target: str = "",
     if action == "navigate" and not url.strip():
         raise CdpError("navigate needs url")
     deadline = time.monotonic() + wait
+    holder = owner(port)  # refuses a listener that is not a Chromium browser
     try:
         targets = list_targets(addr, port, deadline)
         if action == "targets":
             pages = [t for t in targets if t.get("type") == "page"]
             return {"host": name, "port": port, "count": len(targets),
                     "targets": [_brief(t) for t in targets],
-                    "default": pages[0]["id"] if pages else None}
+                    "default": pages[0]["id"] if pages else None,
+                    "browser": holder}
         picked = pick_target(targets, target)
         with _connect(addr, port, picked, deadline) as s:
             if action == "evaluate":

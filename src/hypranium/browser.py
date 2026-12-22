@@ -9,10 +9,10 @@ the host is; the extension itself lives at
 https://github.com/IlyasKhallouki/hypruse-browser and its docs/PROTOCOL.md
 is the message format spoken here.
 
-Ported from hypruse's browser package (https://github.com/IlyasKhallouki/
-hypruse), MIT, Copyright (c) 2026 Ilyas Khallouki. Adapted to hypranium's
-names and runtime directory; the host name stays dev.hypruse.browser because
-the extension connects to it by name.
+Ported from the hypruse browser bridge as it stands in connorhet's fork
+(https://github.com/connorhet/hypruse), MIT, Copyright (c) 2026 Ilyas
+Khallouki. Adapted to hypranium's names and runtime directory; the host name
+stays dev.hypruse.browser because the extension connects to it by name.
 """
 
 from __future__ import annotations
@@ -26,9 +26,12 @@ import socket
 import struct
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
+
+from hypranium import session
 
 # how many Chrome profiles can each have the extension connected at once
 MAX_BROWSERS = 8
@@ -98,8 +101,9 @@ def socket_path() -> Path:
     override = os.environ.get("HYPRANIUM_BROWSER_DIR")
     if override:
         return Path(override) / "browser.sock"
-    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    return Path(runtime) / "hypranium" / "browser.sock"
+    # the human's Chrome runs in the host session, not a nested one, so the
+    # socket is found in the host's runtime dir (session.host_runtime_dir)
+    return session.host_runtime_dir() / "hypranium" / "browser.sock"
 
 
 def slot_paths(first: Path | None = None) -> list[Path]:
@@ -173,7 +177,7 @@ class BrowserClient:
             ) from exc
         self._sock, self._buffer = sock, b""
         try:
-            first = self._read_wire_line()
+            first = self._read_wire_line(time.monotonic() + self.timeout)
         except BrowserError as exc:
             self.close()
             raise BrowserUnavailable("the browser host did not say hello") from exc
@@ -187,9 +191,15 @@ class BrowserClient:
             finally:
                 self._sock, self._buffer = None, b""
 
-    def _read_wire_line(self) -> dict[str, Any]:
+    def _read_wire_line(self, deadline: float) -> dict[str, Any]:
+        """One line from the host, bounded by the call's whole deadline rather
+        than a per-recv timeout a trickling host could stretch forever."""
         assert self._sock is not None
         while b"\n" not in self._buffer:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise BrowserError("timeout", "no answer in time")
+            self._sock.settimeout(left)
             try:
                 chunk = self._sock.recv(65536)
             except TimeoutError as exc:
@@ -202,9 +212,11 @@ class BrowserClient:
         line, self._buffer = self._buffer.split(b"\n", 1)
         return json.loads(line)
 
-    def call(self, op: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
+    def call(self, op: str, args: dict[str, Any] | None = None, *,
+             timeout: float | None = None) -> dict[str, Any]:
         """One request to the extension, its answer as a dict. Events that
         arrive meanwhile are kept in `events`."""
+        deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
         self.connect()
         with self._lock:
             assert self._sock is not None
@@ -217,7 +229,7 @@ class BrowserClient:
                 raise BrowserError("no_extension", "the browser host went away") from exc
             try:
                 while True:
-                    message = self._read_wire_line()
+                    message = self._read_wire_line(deadline)
                     if "event" in message:
                         self.events = (self.events + [message])[-50:]
                         continue
@@ -256,7 +268,8 @@ class BrowserClient:
         args: dict[str, Any] = {"max": max, "settle_ms": settle_ms}
         if tab_id is not None:
             args["tab_id"] = tab_id
-        return self.call("page.snapshot", args)
+        # the page settles for settle_ms, so the deadline grows with it
+        return self.call("page.snapshot", args, timeout=self.timeout + settle_ms / 1000)
 
     def click(self, snapshot_id: str, element_id: str) -> None:
         self.call("page.click", {"snapshot_id": snapshot_id, "element_id": element_id})

@@ -4,6 +4,8 @@ Computer use for AI agents on Hyprland - one repo, deeply integrated, no GNOME, 
 
 A **hypruse**-based fork that ports **deskwright**'s interaction depth to Hyprland, plus a nested agent-owned desktop, browser control, OCR and recording.
 
+Apps started with `app_launch` get their accessibility tree on: a Chromium-based one (Chrome, Electron) starts with `ACCESSIBILITY_ENABLED=1` and `--force-renderer-accessibility`, which cannot be turned on later (`HYPRANIUM_CHROMIUM_A11Y=0` leaves it as given).
+
 ## Goals
 
 - One repository that gives an agent deskwright-grade control of a Hyprland desktop.
