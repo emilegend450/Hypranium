@@ -450,6 +450,7 @@ def test_launch_and_wait_for_dicts(stub, capsys):
 
 TEXT_FIND = {
     "shot": "s5", "query": "Save", "matches": 1, "words_read": 4,
+    "note": "not on screen (no monitor is showing its workspace 9): it may show how it last looked",
     "results": [{"text": "Save", "confidence": 91,
                  "bounds": {"x": 120, "y": 340, "width": 42, "height": 18},
                  "click_at": [141, 349]}],
@@ -466,6 +467,7 @@ def test_text_find_verb_maps_and_renders(stub, capsys):
     out = capsys.readouterr().out
     assert '1 match(es) for "Save" on shot s5' in out
     assert '"Save" conf 91 @120,340 42x18 click 141,349' in out
+    assert f"note {TEXT_FIND['note']}" in out
 
 
 def test_text_find_alias_maps_to_the_tool(stub):

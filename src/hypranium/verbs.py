@@ -743,6 +743,8 @@ def _render_dict(tool: str, d: dict[str, Any]) -> str:
                          f'{b["width"]}x{b["height"]} click {r["click_at"][0]},{r["click_at"][1]}')
         if d.get("detail"):
             lines.append(f"  {_safe(d['detail'])}")
+        if d.get("note"):  # e.g. a hidden window's capture may be stale
+            lines.append(f"note {_safe(d['note'])}")
         return "\n".join(lines)
     if tool == "wait_for" and "event" in d:
         # `openwindow address=0x.. class=firefox title="Inbox"`, with an
