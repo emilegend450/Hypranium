@@ -1115,6 +1115,7 @@ For the owner:
   replay         re-issue a journal's actions through the same guards;
                  prints the plan and stops unless --execute is given
   skill          path | install [--agent NAME] [--copy] | uninstall
+  browser        install | uninstall | status: the Chrome extension bridge
   a11y [on|off]  the session-wide accessibility switch Chromium, Electron,
                  Firefox and Qt 6 read; bare, it prints its state
   serve          the MCP stdio server, explicitly
