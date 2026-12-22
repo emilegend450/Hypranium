@@ -18,9 +18,9 @@ SEATD_VTBOUND=0 seatd -u tester -l error &
 for _ in $(seq 50); do [ -S /run/seatd.sock ] && break; sleep 0.1; done
 
 su tester -c '
-  set -e
+  set -ex
   export XDG_RUNTIME_DIR=$(mktemp -d)
-  trap '"'"'rc=$?; if [ $rc -ne 0 ]; then echo "--- hyprland log ---"; cat "$XDG_RUNTIME_DIR/hypr.log" 2>/dev/null || true; fi'"'"' EXIT
+  trap '"'"'rc=$?; if [ $rc -ne 0 ]; then echo "--- failed at rc=$rc, hyprland log ---"; cat "$XDG_RUNTIME_DIR/hypr.log" 2>/dev/null || true; fi'"'"' EXIT
   export LIBSEAT_BACKEND=seatd LIBGL_ALWAYS_SOFTWARE=1 AQ_DRM_DEVICES='"$CARD"'
   Hyprland -c /src/tests/ci/hyprland.lua > "$XDG_RUNTIME_DIR/hypr.log" 2>&1 &
   sig=""
@@ -47,5 +47,5 @@ su tester -c '
   hyprctl clients -j | jq -e ".[] | select(.title==\"ci\")"
   grim -o TEST-1 /tmp/shot.png
   python -c "from PIL import Image; im=Image.open(\"/tmp/shot.png\"); assert im.getbbox()"
-  hyprctl dispatch exit
+  hyprctl dispatch exit || true
 '
