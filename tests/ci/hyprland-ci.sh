@@ -20,6 +20,7 @@ for _ in $(seq 50); do [ -S /run/seatd.sock ] && break; sleep 0.1; done
 su tester -c '
   set -e
   export XDG_RUNTIME_DIR=$(mktemp -d)
+  trap '"'"'rc=$?; if [ $rc -ne 0 ]; then echo "--- hyprland log ---"; cat "$XDG_RUNTIME_DIR/hypr.log" 2>/dev/null || true; fi'"'"' EXIT
   export LIBSEAT_BACKEND=seatd LIBGL_ALWAYS_SOFTWARE=1 AQ_DRM_DEVICES='"$CARD"'
   Hyprland -c /src/tests/ci/hyprland.lua > "$XDG_RUNTIME_DIR/hypr.log" 2>&1 &
   sig=""
@@ -30,6 +31,15 @@ su tester -c '
   done
   [ -n "$sig" ] || { cat "$XDG_RUNTIME_DIR/hypr.log"; exit 1; }
   export HYPRLAND_INSTANCE_SIGNATURE=$sig
+  # GUI apps (kitty, grim) need the nested compositor wayland socket; without
+  # it kitty falls back to X11 and dies with a GLFW error.
+  for s in "$XDG_RUNTIME_DIR"/wayland-*; do
+    if [ -S "$s" ] && [ "${s##*.}" != "lock" ]; then
+      export WAYLAND_DISPLAY="${s##*/}"
+      break
+    fi
+  done
+  [ -n "${WAYLAND_DISPLAY:-}" ] || { echo "no wayland socket in $XDG_RUNTIME_DIR"; exit 1; }
   hyprctl output create headless TEST-1
   hyprctl monitors -j | jq -e ".[] | select(.name==\"TEST-1\")"
   kitty --title ci &
