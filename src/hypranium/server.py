@@ -4532,11 +4532,11 @@ def browser_act(
     if acting:
         trust.guard_seat()
         trust.guard_session_lock(True, False)
-    if trust._explicit_scope() is not None:
-        # a browser tab is not a window, so no scope can hold it (guard_use_bind)
-        raise trust.TrustError(
-            "HYPRANIUM_CONFINE is set, and a browser tab cannot be held to a window "
-            "scope, so browser actions are refused; read with tabs and snapshot")
+        if trust._explicit_scope() is not None:
+            # a browser tab is not a window, so no scope can hold it (guard_use_bind)
+            raise trust.TrustError(
+                "HYPRANIUM_CONFINE is set, and a browser tab cannot be held to a window "
+                "scope, so browser actions are refused; tabs and snapshot still read it")
     if action == "activate" and bg.mode() == bg.GUARANTEE:
         bg.refuse("'activate' brings a browser tab forward and the browser takes the "
                   "human's focus, which can switch their workspace to it",
@@ -4600,13 +4600,15 @@ def browser_act(
             if action == "open":
                 return f"opened tab {client.open(url)} in the background, not brought forward"
             if action == "activate":
-                seat = _seat_now()
+                before = _seat_now()
                 client.activate(tab)
                 trust.remember_seat()  # our own activation moved the seat on purpose
-                untouched, warning = _seat_report(seat)
-                return (f"brought {label} forward and focused its window"
-                        + (" (the human's focus was untouched)" if untouched else "")
-                        + warning)
+                after = _seat_now()
+                what = "brought " + label + " forward and focused its window"
+                if before is not None and after is not None and after[:2] != before[:2]:
+                    # the one action whose purpose is the change: say it, no warning
+                    return f"{what}; the human's focus moved to {after[0]} on workspace {after[1]}"
+                return what
             if action == "close":
                 client.close_tab(tab)
                 return f"closed {label}"
@@ -4640,17 +4642,24 @@ def browser_eval(
     'screenshot' captures the page as a PNG (image or saved file, as
     `screen_shot`); 'navigate' opens `url` and waits for the load event.
     `target` is an id, or a unique piece of a title or url. `host` is
-    loopback only; `timeout` bounds the whole call (default 10s). The port's
-    listener is checked to be a Chromium-based browser, and `targets`
-    reports its pid and `user_data_dir`: point it at a browser you started
-    yourself (a fresh --user-data-dir), since any local page could be
-    behind the port. `evaluate` is arbitrary code in that page and can read
-    what it holds, password fields included, which the auth guard cannot
-    vet: it is an acting tool, guarded like the others, not a safe read."""
+    loopback only; `timeout` bounds the whole call (default 10s). `targets`
+    reports the port listener's pid, executable and `user_data_dir`, as far
+    as /proc can say (best effort: an unreadable owner is a note, not a
+    refusal), so point it at a browser you started yourself (a fresh
+    --user-data-dir), since any local page could be behind the port.
+    `evaluate` is arbitrary code in that page and can read what it holds,
+    password fields included, which the auth guard cannot vet: it is an
+    acting tool, guarded like the others, not a safe read."""
     safety.touch(f"browser_eval:{action}")
     if action in ("evaluate", "navigate"):
         trust.guard_seat()
         trust.guard_session_lock(True, False)
+        if trust._explicit_scope() is not None:
+            # a page is not a window either: no scope can hold it (guard_use_bind)
+            raise trust.TrustError(
+                "HYPRANIUM_CONFINE is set, and a browser page cannot be held to a window "
+                "scope, so evaluate and navigate are refused; targets, console and "
+                "screenshot still read the page")
         if bg.mode() == bg.GUARANTEE:
             bg.refuse("evaluating or navigating in the human's browser can change what "
                       "they see, and background mode is GUARANTEED",

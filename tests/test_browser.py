@@ -566,8 +566,40 @@ def test_confinement_refuses_browser_actions(fake_browser, monkeypatch):
     from hypranium import trust
 
     monkeypatch.setenv("HYPRANIUM_CONFINE", "class:kitty")
+    assert srv.browser_act("tabs")  # reads are allowed under confinement
     with pytest.raises(trust.TrustError, match="cannot be held to a window scope"):
-        srv.browser_act("tabs")
+        srv.browser_act("activate", tab=7)
+
+
+def test_browser_eval_refuses_acting_under_confinement(monkeypatch):
+    from hypranium import server as srv
+    from hypranium import trust
+
+    monkeypatch.setenv("HYPRANIUM_CONFINE", "class:kitty")
+    monkeypatch.setattr(srv.cdp, "run", lambda action, port, **k: {"action": action})
+    assert srv.browser_eval("targets", 9222) == {"action": "targets"}
+    with pytest.raises(trust.TrustError, match="cannot be held to a window scope"):
+        srv.browser_eval("navigate", 9222, url="https://x")
+
+
+def test_activate_reports_the_focus_it_took(fake_browser, monkeypatch):
+    from hypranium import server as srv
+
+    reads = iter([("0xold", 1, None), ("0xbrowser", 1, None)])
+    monkeypatch.setattr(srv, "_seat_now", lambda: next(reads))
+    monkeypatch.setattr(srv.trust, "remember_seat", lambda: None)
+    out = srv.browser_act("activate", tab=7)
+    assert "the human's focus moved to 0xbrowser on workspace 1" in out
+    assert "WARNING" not in out
+
+
+def test_activate_says_nothing_extra_when_the_focus_stayed(fake_browser, monkeypatch):
+    from hypranium import server as srv
+
+    monkeypatch.setattr(srv, "_seat_now", lambda: ("0xbrowser", 1, None))
+    monkeypatch.setattr(srv.trust, "remember_seat", lambda: None)
+    assert srv.browser_act("activate", tab=7) == (
+        "brought tab 7 ('Inbox') forward and focused its window")
 
 
 def test_open_refuses_a_url_the_extension_would(fake_browser):

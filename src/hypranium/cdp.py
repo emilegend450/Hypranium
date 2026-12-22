@@ -351,10 +351,11 @@ def _listening_pid(port: int) -> int | None:
 
 def owner(port: int) -> dict[str, Any]:
     """Who is listening on the DevTools port, as far as /proc can say: the
-    pid, its executable and its --user-data-dir, so the agent can tell whether
-    this is the browser it started. Refuses a listener that is not
-    Chromium-based. A port held by a process of another user cannot be read,
-    and is reported as unknown rather than guessed at."""
+    pid, its executable, its --user-data-dir and --remote-debugging-port, so
+    the agent can tell whether this is the browser it started. Best effort by
+    design, never a refusal: a listener of another user cannot be read, and a
+    Flatpak or snap Chromium may hide its layout, so what cannot be checked
+    is reported as a note instead of blocking a real browser."""
     from hypranium import chromium
 
     pid = _listening_pid(port)
@@ -367,13 +368,16 @@ def owner(port: int) -> dict[str, Any]:
                 for a in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") if a]
     except OSError:
         return {"pid": pid, "note": "the process exited while it was read"}
-    if not chromium.is_chromium_pid(pid):
-        raise CdpError(f"port {port} is held by pid {pid} ({exe}), which is not a "
-                       "Chromium-based browser; refusing to send it page commands")
     profile = next((a.split("=", 1)[1] for a in argv if a.startswith("--user-data-dir=")), "")
     flagged = next((a for a in argv if a.startswith("--remote-debugging-port=")), "")
-    return {"pid": pid, "exe": exe, "user_data_dir": profile,
-            "remote_debugging_port": flagged.split("=", 1)[1] if flagged else ""}
+    out: dict[str, Any] = {"pid": pid, "exe": exe, "user_data_dir": profile,
+                           "remote_debugging_port": flagged.split("=", 1)[1] if flagged else ""}
+    if not chromium.is_chromium_pid(pid):
+        out["note"] = (
+            f"pid {pid} ({exe}) did not read as a Chromium-based browser; Flatpak and "
+            "snap builds hide their layout, so check user_data_dir yourself"
+        )
+    return out
 
 
 def _unreachable(port: int, why: str) -> CdpError:
@@ -664,7 +668,7 @@ def run(action: str, port: int, *, host: str = "127.0.0.1", target: str = "",
     if action == "navigate" and not url.strip():
         raise CdpError("navigate needs url")
     deadline = time.monotonic() + wait
-    holder = owner(port)  # refuses a listener that is not a Chromium browser
+    holder = owner(port)  # who listens, reported with the targets, never guessed at
     try:
         targets = list_targets(addr, port, deadline)
         if action == "targets":

@@ -386,7 +386,7 @@ def test_the_listening_process_is_found_from_proc():
         server.close()
 
 
-def test_the_port_owner_must_be_a_chromium_browser(monkeypatch):
+def test_the_port_owner_is_reported_not_guessed(monkeypatch):
     from hypranium import chromium
 
     server = socket.socket()
@@ -394,12 +394,14 @@ def test_the_port_owner_must_be_a_chromium_browser(monkeypatch):
     server.listen(1)
     port = server.getsockname()[1]
     try:
+        # an unrecognised layout is a note, never a refusal: Flatpak and snap
+        # Chromium hide their files, and refusing would block a real browser
         monkeypatch.setattr(chromium, "is_chromium_pid", lambda pid: False)
-        with pytest.raises(cdp.CdpError, match="not a Chromium-based browser"):
-            cdp.owner(port)
+        who = cdp.owner(port)
+        assert who["pid"] == os.getpid() and "did not read as" in who["note"]
         monkeypatch.setattr(chromium, "is_chromium_pid", lambda pid: True)
         who = cdp.owner(port)
-        assert who["pid"] == os.getpid()
+        assert who["pid"] == os.getpid() and "note" not in who
         assert who["user_data_dir"] == ""  # pytest has no --user-data-dir
     finally:
         server.close()
