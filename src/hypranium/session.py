@@ -35,6 +35,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -52,6 +53,32 @@ _NESTED_MODES = ("nested", "nested-window")
 # The compositor binary: upstream installs `Hyprland`, a package may spell it
 # lowercase. Tried in this order.
 _COMPOSITORS = ("Hyprland", "hyprland")
+# `Hyprland --version` starts "Hyprland 0.57.2 built from branch ..." and never
+# touches a display, so the dialect can be known before the compositor starts.
+_VERSION = re.compile(r"Hyprland\s+v?(\d+)\.(\d+)")
+# Hyprland 0.57 parses every config file as Lua (the hyprlang manager is gone);
+# 0.56 still had both and picked by extension, 0.53 only spoke hyprlang.
+LUA_CONFIG_SINCE = (0, 57)
+
+
+def compositor_version(binary: str = _COMPOSITORS[0]) -> tuple[int, int] | None:
+    """The installed compositor's (major, minor), or None when it cannot be
+    read (not installed, or an output this version does not know)."""
+    try:
+        done = subprocess.run(
+            [binary, "--version"], capture_output=True, text=True, timeout=10, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = _VERSION.search((done.stdout or "") + (done.stderr or ""))
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def config_dialect(version: tuple[int, int] | None) -> str:
+    """'lua' on Hyprland 0.57+, which reads every config file as Lua;
+    'hyprlang' otherwise - including an unreadable version, the dialect every
+    release before Lua reads."""
+    return "lua" if version is not None and version >= LUA_CONFIG_SINCE else "hyprlang"
 
 
 def requested_mode() -> str:
@@ -141,21 +168,29 @@ _SESSION_VARS = (
     "DBUS_SESSION_BUS_ADDRESS",
     "AT_SPI_BUS_ADDRESS",
     "DISPLAY",
+    "XDG_CURRENT_DESKTOP",
+    "XDG_SESSION_TYPE",
 )
 
-# Hyprland reads its config from $XDG_CONFIG_HOME/hypr, so the nested session
-# gets a private config home: the owner's hyprland.conf (exec-once, monitor
-# rules for the real displays, autostart) never runs in here. The output size
-# is explicit, never `preferred`, so captures and coordinates are predictable.
-# HEADLESS-1 is aquamarine's headless output (hidden mode); WL-1 is its
-# Wayland output (nested-window draws one in the host). The rule that matches
-# nothing is kept by Hyprland for if the output appears, so both are written.
+# The compositor's config is ours, never the owner's (their hyprland.conf,
+# with exec-once, monitor rules for the real displays and autostart, must not
+# run in here): it is written into the private runtime dir and passed with
+# --config, so XDG_CONFIG_HOME stays the owner's for the apps inside. The
+# output size is explicit, never `preferred`, so captures and coordinates are
+# predictable. HEADLESS-1 is the headless output the session asks for itself
+# (hidden mode); WAYLAND-1 is aquamarine's Wayland output (nested-window draws
+# one in the host). A rule that matches nothing is kept by Hyprland for if the
+# output appears, so both are written.
+#
+# Two dialects: Hyprland 0.57+ parses every config as Lua (the same rules as
+# hl.monitor/hl.config), older releases only speak hyprlang. Both texts are
+# written and the version picks the file (config_dialect).
 _CONFIG = """\
 # Hypranium's nested desktop (PRD section 6), generated at startup: a
 # private Hyprland with its own config, never the owner's. No exec-once or
 # exec lines, so nothing of theirs starts in here.
 monitor = HEADLESS-1, {w}x{h}@60, 0x0, 1
-monitor = WL-1, {w}x{h}@60, 0x0, 1
+monitor = WAYLAND-1, {w}x{h}@60, 0x0, 1
 
 general {{
     gaps_in = 5
@@ -178,6 +213,28 @@ misc {{
     focus_on_activate = false
     render_unfocused_fps = 30
 }}
+"""
+
+# The same config in Lua, which Hyprland 0.57+ reads (the CI smoke's
+# tests/ci/hyprland.lua is the grounded example).
+_CONFIG_LUA = """\
+-- Hypranium's nested desktop (PRD section 6), generated at startup: a
+-- private Hyprland with its own config, never the owner's. No exec-once or
+-- exec lines, so nothing of theirs starts in here.
+hl.monitor({{ output = "HEADLESS-1", mode = "{w}x{h}@60", position = "0x0", scale = 1 }})
+hl.monitor({{ output = "WAYLAND-1", mode = "{w}x{h}@60", position = "0x0", scale = 1 }})
+hl.config({{
+    general = {{ gaps_in = 5, gaps_out = 10, border_size = 2 }},
+    decoration = {{ rounding = 4 }},
+    input = {{ kb_layout = "us" }},
+    misc = {{
+        disable_hyprland_logo = true,
+        disable_splash_rendering = true,
+        force_default_wallpaper = 0,
+        focus_on_activate = false,
+        render_unfocused_fps = 30,
+    }},
+}})
 """
 
 
@@ -219,6 +276,9 @@ class NestedSession:
         self._saved_env: dict[str, str | None] = {}
         self._host_wayland = host_wayland_socket()
         self._log_path: Path | None = None
+        # which config dialect the installed compositor reads (start() sets it
+        # from its version; hyprlang is the historical default)
+        self.dialect = "hyprlang"
         # set when the desktop was torn down under a still-serving process
         # (a failed resize): every tool must refuse from then on
         self.broken = False
@@ -238,18 +298,28 @@ class NestedSession:
     def config_path(self) -> Path:
         return self.config_home() / "hypr" / "hyprland.conf"
 
+    def lua_config_path(self) -> Path:
+        return self.config_home() / "hypr" / "hyprland.lua"
+
+    def active_config_path(self) -> Path:
+        """The config file this session's dialect reads."""
+        return self.lua_config_path() if self.dialect == "lua" else self.config_path()
+
     def bus_path(self) -> Path:
         return self._require_runtime() / "bus"
 
     def config_text(self) -> str:
-        """The nested Hyprland's whole config: an explicit output size and no
-        autostart."""
+        """The hyprlang config: an explicit output size and no autostart."""
         return _CONFIG.format(w=self.width, h=self.height)
+
+    def lua_config_text(self) -> str:
+        """The same config in Lua, for Hyprland 0.57+."""
+        return _CONFIG_LUA.format(w=self.width, h=self.height)
 
     def command(self, binary: str = _COMPOSITORS[0]) -> list[str]:
         """How the nested compositor starts: our own config, never the
-        owner's."""
-        return [binary, "--config", str(self.config_path())]
+        owner's, in the dialect its version reads."""
+        return [binary, "--config", str(self.active_config_path())]
 
     def start(self) -> None:
         """Bring the nested desktop up once: private runtime dir, session
@@ -264,19 +334,32 @@ class NestedSession:
         self.runtime_dir = runtime
         try:
             (runtime / ".pid").write_text(str(os.getpid()))
+            # the dialect is read from the binary's own version line, before
+            # any config file is written or the compositor starts
+            self.dialect = config_dialect(self._installed_version())
             self._write_config()
             self.dbus_proc = self._start_dbus()
             self._start_compositor()
             self._wait_ready()
             self._enter_env()
+            self._ensure_output()
         except BaseException:
             self.stop()
             raise
+
+    def _installed_version(self) -> tuple[int, int] | None:
+        for binary in _COMPOSITORS:
+            if shutil.which(binary):
+                return compositor_version(binary)
+        return None
 
     def _write_config(self) -> None:
         path = self.config_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(self.config_text())
+        # both dialects are written: the version picked one file to pass, and
+        # a later Hyprland reading the other dir still finds a sane config
+        self.lua_config_path().write_text(self.lua_config_text())
 
     def _start_dbus(self) -> subprocess.Popen[Any]:
         """The nested session's own bus. Its socket is named here instead of
@@ -331,6 +414,10 @@ class NestedSession:
         the owner's, so apps keep their real settings."""
         e = os.environ.copy()
         e["XDG_RUNTIME_DIR"] = str(self._require_runtime())
+        # the nested session is Hyprland on Wayland whatever the host is (an
+        # X11 host leaves XDG_SESSION_TYPE=x11 behind while DISPLAY is gone)
+        e["XDG_CURRENT_DESKTOP"] = "Hyprland"
+        e["XDG_SESSION_TYPE"] = "wayland"
         # Hyprland writes its crash reports to $XDG_CACHE_HOME/hyprland: a
         # nested compositor's crashes are not the owner's, so keep them out of
         # the shared HOME cache (they go with the runtime dir at teardown)
@@ -395,6 +482,42 @@ class NestedSession:
             f"the nested Hyprland did not come up within {_START_TIMEOUT:g}s{self._log_tail()}"
         )
 
+    def _ensure_output(self) -> None:
+        """Make sure the desktop has the output the config targets, and no
+        other. Aquamarine's headless backend creates no output by itself
+        (Hyprland's emergency one is called FALLBACK), so hidden mode asks for
+        HEADLESS-1 explicitly - the monitor rule is kept for it and applies
+        when it appears. A non-headless output would be the host's own GPU,
+        which a nested session must never draw on or target."""
+        from hypranium import hyprctl
+
+        prefix = "HEADLESS-" if self.mode == "nested" else "WAYLAND-"
+        names = [str(m.get("name") or "") for m in hyprctl.query("monitors") or []]
+        foreign = [n for n in names if not n.startswith(prefix) and n != "FALLBACK"]
+        if foreign:
+            raise NestedError(
+                f"the nested desktop is showing {', '.join(foreign)}, not a {prefix}* "
+                "output: that is the host's own display, so this session refuses to "
+                "drive it"
+            )
+        if self.mode == "nested" and "HEADLESS-1" not in names:
+            hyprctl.output_create("HEADLESS-1")
+        if "FALLBACK" in names:
+            hyprctl.output_remove("FALLBACK")  # Hyprland's emergency output; ours is real
+        if self.mode == "nested":
+            self._await_output("HEADLESS-1")
+
+    def _await_output(self, name: str) -> None:
+        """Wait for a just-created output to show up as a monitor."""
+        from hypranium import hyprctl
+
+        deadline = time.monotonic() + _START_TIMEOUT
+        while time.monotonic() < deadline:
+            if any(str(m.get("name")) == name for m in hyprctl.query("monitors") or []):
+                return
+            time.sleep(0.05)
+        raise NestedError(f"the nested desktop has no {name} output after asking for one")
+
     def _enter_env(self) -> None:
         """Point this process at the nested desktop: from here every hyprctl,
         input, capture and a11y call targets it, never the host's."""
@@ -405,6 +528,8 @@ class NestedSession:
             "HYPRLAND_INSTANCE_SIGNATURE": self.instance,
             "WAYLAND_DISPLAY": self.wayland_display,
             "DBUS_SESSION_BUS_ADDRESS": self.dbus_address,
+            "XDG_CURRENT_DESKTOP": "Hyprland",
+            "XDG_SESSION_TYPE": "wayland",
         })
         os.environ.pop("AT_SPI_BUS_ADDRESS", None)
         os.environ.pop("DISPLAY", None)  # Wayland only: no X11 fallback in the agent's session
@@ -446,6 +571,7 @@ class NestedSession:
             self._wait_ready()
             os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = self.instance
             os.environ["WAYLAND_DISPLAY"] = self.wayland_display
+            self._ensure_output()
             self._verify_output(width, height)
         except BaseException:
             # The server keeps serving after this raises: restoring the host
@@ -535,23 +661,26 @@ def _nested_clients() -> list[dict[str, Any]]:
 
 
 _nested: NestedSession | None = None
+_hooks_registered = False
 
 
 def ensure_nested() -> NestedSession:
     """This process's nested desktop, started if it is not running yet.
     Teardown is registered with atexit, and with the kill switch when safety
     is armed, so a short-lived CLI verb leaves no compositor behind."""
-    global _nested
+    global _nested, _hooks_registered
     if _nested is not None and _nested.running:
         return _nested
     if _nested is not None:
         _nested.stop()
     _nested = NestedSession(mode=requested_mode())
     _nested.start()
-    atexit.register(stop_nested)
-    from hypranium import safety  # local: only the nested start needs it
+    if not _hooks_registered:  # once: every start would register another pair
+        atexit.register(stop_nested)
+        from hypranium import safety  # local: only the nested start needs it
 
-    safety.on_shutdown(stop_nested)  # SIGTERM skips atexit
+        safety.on_shutdown(stop_nested)  # SIGTERM skips atexit
+        _hooks_registered = True
     return _nested
 
 

@@ -742,6 +742,23 @@ def keyword(name: str, *values: str) -> None:
         raise HyprctlError(f"keyword {name} {' '.join(values)}: {out}")
 
 
+def output_create(name: str, kind: str = "headless") -> None:
+    """Ask a backend for a new virtual output (`hyprctl output create`), which
+    a nested session uses to give itself a monitor: the headless backend
+    creates none by itself. Answers 'ok' on success."""
+    out = _run("output", "create", kind, name)
+    if out != "ok":
+        raise HyprctlError(f"output create {kind} {name}: {out}")
+
+
+def output_remove(name: str) -> None:
+    """Remove a virtual output (`hyprctl output remove`); a real display is
+    refused by the compositor."""
+    out = _run("output", "remove", name)
+    if out != "ok":
+        raise HyprctlError(f"output remove {name}: {out}")
+
+
 # The matcher spelling changed across Hyprland versions (0.42+ dropped the
 # colon: `tag NAME`, older is `tag:NAME`) and the field was renamed from the
 # deprecated `windowrulev2 bordercolor` to `windowrule border_color` with a

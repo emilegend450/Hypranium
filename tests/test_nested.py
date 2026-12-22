@@ -50,6 +50,30 @@ def no_real_process_groups(monkeypatch):
 @pytest.fixture(autouse=True)
 def clean_nested_state(monkeypatch):
     monkeypatch.setattr(session, "_nested", None)
+    monkeypatch.setattr(session, "_hooks_registered", False)
+
+
+@pytest.fixture(autouse=True)
+def fake_outputs(monkeypatch):
+    """hyprctl's monitor/output requests answered by a headless fake, unless
+    a test says otherwise: start() now asks for its own output. Nothing here
+    touches a real compositor."""
+    from hypranium import hyprctl
+
+    monitors: list[dict] = []
+
+    def query(what):
+        return list(monitors) if what == "monitors" else []
+
+    def create(name, kind="headless"):
+        monitors.append({"name": name, "width": 1280, "height": 720})
+
+    def remove(name):
+        monitors[:] = [m for m in monitors if m["name"] != name]
+
+    monkeypatch.setattr(hyprctl, "query", query)
+    monkeypatch.setattr(hyprctl, "output_create", create)
+    monkeypatch.setattr(hyprctl, "output_remove", remove)
 
 
 @pytest.fixture
@@ -85,6 +109,7 @@ def started(tmp_path, monkeypatch, mode="nested"):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(host))
     monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/host/bus")
     monkeypatch.setenv("AT_SPI_BUS_ADDRESS", "unix:path=/host/atspi")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "GNOME")
     monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
     (host / "wayland-0").touch()
@@ -99,10 +124,40 @@ def started(tmp_path, monkeypatch, mode="nested"):
 def test_config_is_explicit_and_starts_nothing(monkeypatch):
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     conf = session.NestedSession("nested", 800, 600).config_text()
-    for name in ("HEADLESS-1", "WL-1"):  # both backends' output names
+    for name in ("HEADLESS-1", "WAYLAND-1"):  # both backends' output names
         assert f"monitor = {name}, 800x600@60, 0x0, 1" in conf
+    assert "WL-1" not in conf  # wlroots' name, not aquamarine's
     assert "preferred" not in conf
     assert not [ln for ln in conf.splitlines() if ln.strip().startswith("exec")]
+
+
+def test_the_lua_config_is_the_same_rules():
+    # Hyprland 0.57+ parses every config as Lua: the same rules, in hl.* form
+    lua = session.NestedSession("nested", 800, 600).lua_config_text()
+    assert 'hl.monitor({ output = "HEADLESS-1", mode = "800x600@60", position = "0x0"' in lua
+    assert 'hl.monitor({ output = "WAYLAND-1", mode = "800x600@60", position = "0x0"' in lua
+    assert 'input = { kb_layout = "us" }' in lua
+    assert "hl.dsp.exec" not in lua
+    assert "preferred" not in lua
+
+
+def test_the_dialect_follows_the_installed_version():
+    assert session.config_dialect((0, 57)) == "lua"
+    assert session.config_dialect((1, 0)) == "lua"
+    assert session.config_dialect((0, 53)) == "hyprlang"
+    assert session.config_dialect(None) == "hyprlang"  # unknown: every pre-Lua release
+
+
+def test_compositor_version_reads_the_version_line(monkeypatch):
+    class Done:
+        stdout = ("Hyprland 0.57.2 built from branch main at commit abc123 (fix: x).\n"
+                  "Tag: v0.57.2, commits: 42\n")
+        stderr = ""
+
+    monkeypatch.setattr(session.subprocess, "run", lambda *a, **k: Done())
+    assert session.compositor_version("Hyprland") == (0, 57)
+    Done.stdout = "something else entirely"
+    assert session.compositor_version("Hyprland") is None
 
 
 def test_the_command_runs_our_own_config(monkeypatch):
@@ -134,6 +189,8 @@ def test_start_builds_a_private_session(tmp_path, monkeypatch, spawned):
         assert os.environ["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={runtime / 'bus'}"
         assert "AT_SPI_BUS_ADDRESS" not in os.environ
         assert "DISPLAY" not in os.environ  # Wayland only, no X11 fallback
+        assert os.environ["XDG_CURRENT_DESKTOP"] == "Hyprland"  # the nested one, not GNOME
+        assert os.environ["XDG_SESSION_TYPE"] == "wayland"
         # the private session bus sees the private runtime dir but keeps the
         # owner's config home, and never the host's display
         dbus_argv, dbus_kwargs = spawned[0]
@@ -154,6 +211,8 @@ def test_start_builds_a_private_session(tmp_path, monkeypatch, spawned):
         assert "DISPLAY" not in kwargs["env"]
         assert "AT_SPI_BUS_ADDRESS" not in kwargs["env"]
         assert "HYPRLAND_INSTANCE_SIGNATURE" not in kwargs["env"]
+        assert kwargs["env"]["XDG_CURRENT_DESKTOP"] == "Hyprland"
+        assert kwargs["env"]["XDG_SESSION_TYPE"] == "wayland"
         assert not (runtime / "host-wayland-0").exists()  # no host socket drawn
         assert kwargs["env"]["HOME"] == os.environ.get("HOME")  # shared: real documents
     finally:
@@ -162,6 +221,7 @@ def test_start_builds_a_private_session(tmp_path, monkeypatch, spawned):
     assert os.environ["XDG_RUNTIME_DIR"] == str(host)
     assert os.environ["AT_SPI_BUS_ADDRESS"] == "unix:path=/host/atspi"
     assert os.environ["DISPLAY"] == ":1"
+    assert os.environ["XDG_CURRENT_DESKTOP"] == "GNOME"  # the host's, back
 
 
 def test_nested_window_links_the_host_socket(tmp_path, monkeypatch, spawned):
@@ -495,10 +555,10 @@ def test_ensure_session_env_in_nested_mode_never_adopts_the_host(tmp_path, monke
 
 
 def test_host_runtime_dir_falls_back_when_the_host_had_none(tmp_path, monkeypatch):
-    class FakeNested:
-        _saved_env = {"XDG_RUNTIME_DIR": None}  # the host had none
+    desktop = session.NestedSession("nested")
+    desktop._saved_env = {"XDG_RUNTIME_DIR": None}  # the host had none
 
-    monkeypatch.setattr(session, "_nested", FakeNested())
+    monkeypatch.setattr(session, "_nested", desktop)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "nested"))  # after the swap
     assert session.host_runtime_dir() == Path(f"/run/user/{os.getuid()}")
 
@@ -614,7 +674,9 @@ def test_resize_restarts_the_output_and_verifies_it(tmp_path, monkeypatch, spawn
         old_instance = desktop.instance
         monkeypatch.setattr(session, "_nested_clients", lambda: [])
         from hypranium import hyprctl
-        monkeypatch.setattr(hyprctl, "query", lambda what: [{"width": 800, "height": 600}])
+        monkeypatch.setattr(hyprctl, "query",
+                            lambda what: [{"name": "HEADLESS-1", "width": 800,
+                                          "height": 600}])
         assert "now 800x600" in desktop.resize(800, 600)
         assert (desktop.width, desktop.height) == (800, 600)
         assert "monitor = HEADLESS-1, 800x600@60" in desktop.config_text()
@@ -630,7 +692,9 @@ def test_resize_reports_an_output_that_kept_the_old_size(tmp_path, monkeypatch, 
     desktop, _host = started(tmp_path, monkeypatch)
     monkeypatch.setattr(session, "_nested_clients", lambda: [])
     from hypranium import hyprctl
-    monkeypatch.setattr(hyprctl, "query", lambda what: [{"width": 1280, "height": 720}])
+    monkeypatch.setattr(hyprctl, "query",
+                        lambda what: [{"name": "HEADLESS-1", "width": 1280,
+                                      "height": 720}])
     with pytest.raises(session.NestedError, match="1280x720"):
         desktop.resize(800, 600)
     assert desktop.runtime_dir is None  # dropped rather than left half-alive
@@ -700,7 +764,9 @@ def test_a_failed_resize_keeps_the_session_pinned_to_the_nested_desktop(
 
     # the restarted output came back at the old size: resize fails after the
     # compositor was stopped
-    monkeypatch.setattr(hyprctl, "query", lambda what: [{"width": 1280, "height": 720}])
+    monkeypatch.setattr(hyprctl, "query",
+                        lambda what: [{"name": "HEADLESS-1", "width": 1280,
+                                      "height": 720}])
     with pytest.raises(session.NestedError, match="1280x720"):
         desktop.resize(800, 600)
     # the desktop is gone, but the environment must still name it: the next
@@ -726,3 +792,86 @@ def test_a_failed_removal_is_not_reported_as_removed(tmp_path, monkeypatch):
     monkeypatch.setattr(session.shutil, "rmtree", refuse)
     assert session._cleanup_runtime(runtime) is False
     assert runtime.exists()
+
+
+# --- the output and the config dialect the compositor really reads -------------
+
+
+def test_start_passes_the_dialect_the_installed_version_reads(tmp_path, monkeypatch,
+                                                              spawned):
+    monkeypatch.setattr(session.NestedSession, "_installed_version", lambda self: (0, 57))
+    desktop, _host = started(tmp_path, monkeypatch)
+    try:
+        argv, _kwargs = compositor_calls(spawned)[0]
+        assert argv[-1] == str(desktop.lua_config_path())
+        assert desktop.lua_config_path().is_file() and desktop.config_path().is_file()
+    finally:
+        desktop.stop()
+    monkeypatch.setattr(session.NestedSession, "_installed_version", lambda self: (0, 53))
+    desktop, _host = started(tmp_path, monkeypatch)
+    try:
+        assert compositor_calls(spawned)[-1][0][-1] == str(desktop.config_path())
+    finally:
+        desktop.stop()
+
+
+def test_hidden_mode_asks_for_its_own_output(tmp_path, monkeypatch, spawned):
+    # the headless backend creates no output by itself, so the monitor rule
+    # would match nothing and captures would have nothing to capture
+    desktop, _host = started(tmp_path, monkeypatch)
+    try:
+        from hypranium import hyprctl
+
+        assert [m["name"] for m in hyprctl.query("monitors")] == ["HEADLESS-1"]
+    finally:
+        desktop.stop()
+
+
+def test_hidden_mode_replaces_hyprlands_fallback_output(tmp_path, monkeypatch, spawned):
+    from hypranium import hyprctl
+
+    state = {"monitors": [{"name": "FALLBACK", "width": 1920, "height": 1080}]}
+    created, removed = [], []
+
+    def query(what):
+        return list(state["monitors"]) if what == "monitors" else []
+
+    def create(name, kind="headless"):
+        created.append(name)
+        state["monitors"].append({"name": name, "width": 1280, "height": 720})
+
+    def remove(name):
+        removed.append(name)
+        state["monitors"][:] = [m for m in state["monitors"] if m["name"] != name]
+
+    monkeypatch.setattr(hyprctl, "query", query)
+    monkeypatch.setattr(hyprctl, "output_create", create)
+    monkeypatch.setattr(hyprctl, "output_remove", remove)
+    desktop, _host = started(tmp_path, monkeypatch)
+    try:
+        assert created == ["HEADLESS-1"] and removed == ["FALLBACK"]
+    finally:
+        desktop.stop()
+
+
+def test_a_host_output_in_a_hidden_session_is_refused(tmp_path, monkeypatch, spawned):
+    # if the host's own GPU ever shows up as an output of the nested desktop,
+    # anything acting through it could land on the human's screen
+    from hypranium import hyprctl
+
+    monkeypatch.setattr(hyprctl, "query", lambda what: (
+        [{"name": "eDP-1", "width": 1920, "height": 1080}] if what == "monitors" else []))
+    with pytest.raises(session.NestedError, match="eDP-1"):
+        session.NestedSession("nested").start()
+    assert list(tmp_path.glob(f"{session.NESTED_PREFIX}*")) == []  # torn down
+
+
+def test_shutdown_hooks_register_once(tmp_path, monkeypatch, spawned):
+    monkeypatch.setenv("HYPRANIUM_SESSION", "nested")
+    registered = []
+    monkeypatch.setattr(session.atexit, "register", registered.append)
+    monkeypatch.setattr("hypranium.safety.on_shutdown", registered.append)
+    first = session.ensure_nested()
+    first.stop()  # the desktop is gone but the module still holds it
+    session.ensure_nested()  # a second start registers nothing new
+    assert registered.count(session.stop_nested) == 2  # atexit + kill switch, once
