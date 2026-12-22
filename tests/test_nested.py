@@ -337,25 +337,31 @@ def test_a_document_portal_mount_is_unmounted_before_removal(tmp_path, monkeypat
 
 
 def test_a_successful_unmount_lets_the_dir_be_removed(tmp_path, monkeypatch):
-    # fusermount -u leaves the mountpoint directory behind: the second check
-    # must read the mount, not the path, or the dir is leaked with a false
-    # warning
+    # fusermount -u leaves the mountpoint directory behind, and a second
+    # attempt on it fails: only keeping the first success avoids leaking
+    # the dir with a false warning
     runtime = tmp_path / "runtime"
     (runtime / "doc").mkdir(parents=True)
     mounted = {"doc": True}
+    attempts = []
 
     class Done:
-        returncode = 0
+        def __init__(self, returncode):
+            self.returncode = returncode
 
     def fake_run(argv, **kwargs):
+        attempts.append(argv)
+        if not mounted["doc"]:
+            return Done(1)  # nothing is mounted any more: fusermount fails
         mounted["doc"] = False  # the unmount worked; the directory survives
-        return Done()
+        return Done(0)
 
     monkeypatch.setattr(session.os.path, "ismount", lambda path: mounted["doc"])
     monkeypatch.setattr(session.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(session.subprocess, "run", fake_run)
     monkeypatch.setattr(session, "_terminate_bound", lambda runtime: None)
     assert session._cleanup_runtime(runtime) is True
+    assert len(attempts) == 1  # the second check saw the mount gone
     assert not runtime.exists()
 
 
