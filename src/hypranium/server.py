@@ -110,7 +110,7 @@ RecordTarget = Literal["screen", "region", "window"]
 
 INSTRUCTIONS = """\
 hypranium: computer use on a Hyprland desktop (nested by default: private
-and throwaway, no bar indicator; HYPRANIUM_SESSION=live for the human's).
+and throwaway, no activity indicator; HYPRANIUM_SESSION=live for the human's).
 See the desktop, click controls by name, type, launch apps, run keybinds.
 
 Start with `desktop_state` (windows, workspaces, layers) and do window or
@@ -5060,6 +5060,10 @@ def browser_eval(
                       "they see, and background mode is GUARANTEED",
                       "targets, console and screenshot still read the page")
     if journal.dry_run():
+        # the same argument refusals the real call makes (cdp.check), before
+        # the plan: a rehearsal that says yes to a call that can never run
+        # proves nothing
+        cdp.check(action, port, expression=expression, url=url)
         what = {"evaluate": f"run {len(expression)} characters of JavaScript in the page",
                 "navigate": f"navigate the page to {url}"}.get(action)
         if what:

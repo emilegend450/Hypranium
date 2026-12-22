@@ -650,23 +650,29 @@ def _number(value: Any, name: str, default: float, low: float, high: float) -> f
     return float(raw)
 
 
+def check(action: str, port: int, *, expression: str = "", url: str = "") -> None:
+    """The argument checks run() and a dry run share: a rehearsal must
+    refuse exactly what the real call refuses."""
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise CdpError("port must be the integer given to --remote-debugging-port")
+    if action not in ACTIONS:
+        raise CdpError(f"action must be one of {', '.join(ACTIONS)}")
+    if action == "evaluate" and not expression.strip():
+        raise CdpError("evaluate needs expression, a JavaScript string")
+    if action == "navigate" and not url.strip():
+        raise CdpError("navigate needs url")
+
+
 def run(action: str, port: int, *, host: str = "127.0.0.1", target: str = "",
         expression: str = "", url: str = "", seconds: float = 0.0,
         timeout: float = 0.0) -> dict[str, Any]:
     """One browser_eval action. `port` is the browser's
     --remote-debugging-port. The screenshot action returns the PNG bytes
     under "png"; every other action returns JSON-able values."""
-    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
-        raise CdpError("port must be the integer given to --remote-debugging-port")
-    if action not in ACTIONS:
-        raise CdpError(f"action must be one of {', '.join(ACTIONS)}")
+    check(action, port, expression=expression, url=url)
     name, addr = _host(host)
     wait = _number(timeout, "timeout", TIMEOUT_DEFAULT_S, 0.5, TIMEOUT_MAX_S)
     listen = _number(seconds, "seconds", CONSOLE_DEFAULT_S, 0.0, CONSOLE_MAX_S)
-    if action == "evaluate" and not expression.strip():
-        raise CdpError("evaluate needs expression, a JavaScript string")
-    if action == "navigate" and not url.strip():
-        raise CdpError("navigate needs url")
     deadline = time.monotonic() + wait
     holder = owner(port)  # who listens, reported with the targets, never guessed at
     try:

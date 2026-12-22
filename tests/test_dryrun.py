@@ -173,6 +173,18 @@ def test_browser_eval_does_not_run_the_expression(dry):
     assert dry == []
 
 
+@pytest.mark.parametrize("call", [
+    lambda: srv.browser_eval("evaluate", 0, expression="1+1"),
+    lambda: srv.browser_eval("evaluate", 9222),
+    lambda: srv.browser_eval("navigate", 9222),
+])
+def test_browser_eval_refuses_in_a_dry_run_what_the_real_call_refuses(dry, call):
+    # a rehearsal that plans a call the real one rejects proves nothing
+    with pytest.raises(srv.cdp.CdpError):
+        call()
+    assert dry == []
+
+
 def test_screen_record(dry, monkeypatch):
     monkeypatch.setattr(srv.record.shutil, "which", lambda exe: f"/usr/bin/{exe}")
     monkeypatch.setattr(srv.record.subprocess, "Popen",
