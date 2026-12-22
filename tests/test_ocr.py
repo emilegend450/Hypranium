@@ -30,16 +30,23 @@ def _shot(kind="window", origin=(0.0, 0.0), size=(1000.0, 800.0), scale=1.0,
     return shots.add(kind=kind, origin=origin, size=size, scale=scale, image=image)
 
 
-def _fake_tesseract(monkeypatch, stdout=TSV):
-    """tesseract as subprocess.run, recording each call."""
+def _fake_tesseract(monkeypatch, stdout=TSV, magick=None, magick_ok=True):
+    """tesseract (and, when `magick` bytes are given, ImageMagick) as
+    subprocess.run, recording each call in order."""
     calls = []
 
     def run(argv, **kwargs):
         calls.append({"argv": argv, **kwargs})
+        if argv[0] != "tesseract":
+            return SimpleNamespace(returncode=0 if magick_ok else 1,
+                                   stdout=(magick or b"") if magick_ok else b"",
+                                   stderr=b"")
         return SimpleNamespace(returncode=0, stdout=stdout.encode(), stderr=b"")
 
+    installed = {"tesseract"} | ({"magick"} if magick is not None else set())
     monkeypatch.setattr(ocr.subprocess, "run", run)
-    monkeypatch.setattr(ocr.shutil, "which", lambda name: "/usr/bin/tesseract")
+    monkeypatch.setattr(
+        ocr.shutil, "which", lambda name: f"/usr/bin/{name}" if name in installed else None)
     return calls
 
 
@@ -112,6 +119,48 @@ def test_locate_orders_by_confidence_then_height():
     assert [h["confidence"] for h in ocr.locate(sh, [low, high], "Send")] == [90, 60]
 
 
+# --- multi-monitor seams --------------------------------------------------------------
+# Pure fixtures: each shot carries its own origin and scale, so a point maps
+# the same with no Hyprland session to read.
+
+
+def _word(text, x, y, w=10, h=10, conf=90):
+    return {"text": text, "confidence": conf, "line": ("1",) * 4,
+            "x": x, "y": y, "width": w, "height": h}
+
+
+def test_locate_maps_each_outputs_shot_with_its_own_origin_and_scale():
+    # a 1x output at the origin, a HiDPI one to its right: the same pixel in
+    # each shot lands in that shot's own global space
+    left = _shot(kind="monitor", origin=(0, 0), size=(1920, 1080), image=(1920, 1080))
+    right = _shot(kind="monitor", origin=(1920, 0), size=(1280, 720), scale=1.5,
+                  image=(1920, 1080))
+    [on_left] = ocr.locate(left, [_word("Ok", 60, 30, 30, 15)], "Ok")
+    [on_right] = ocr.locate(right, [_word("Ok", 60, 30, 30, 15)], "Ok")
+    assert (on_left["bounds"]["x"], on_left["bounds"]["y"]) == (60.0, 30.0)
+    assert (on_right["bounds"]["x"], on_right["bounds"]["y"]) == (1960.0, 20.0)
+    assert (on_right["bounds"]["width"], on_right["bounds"]["height"]) == (20.0, 10.0)
+
+
+def test_locate_across_a_seam_in_one_shot_is_continuous():
+    # one capture of the whole layout renders at the greatest scale among the
+    # outputs it covers (screenshot._scale_for_rect), so a word on either side
+    # of the seam maps with the shot's single scale
+    seam = _shot(kind="monitor", origin=(0, 0), size=(3840, 1080), scale=2.0,
+                 image=(7680, 2160))
+    [near] = ocr.locate(seam, [_word("A", 3800, 100)], "A")
+    [far] = ocr.locate(seam, [_word("B", 4200, 100)], "B")
+    assert (near["bounds"]["x"], near["bounds"]["y"]) == (1900.0, 50.0)
+    assert (far["bounds"]["x"], far["bounds"]["y"]) == (2100.0, 50.0)
+
+
+def test_locate_keeps_a_negative_origin():
+    # an output left of (or above) the primary one has negative global coords
+    sh = _shot(kind="region", origin=(-2560, -180), size=(800, 600), image=(800, 600))
+    [hit] = ocr.locate(sh, [_word("Ok", 30, 40)], "Ok")
+    assert (hit["bounds"]["x"], hit["bounds"]["y"]) == (-2530.0, -140.0)
+
+
 # --- tesseract process ----------------------------------------------------------------
 
 
@@ -145,6 +194,47 @@ def test_read_reports_a_timeout(monkeypatch):
 
 def test_ppm_is_raw_rgb_with_a_header():
     assert ocr.ppm(2, 1, b"\x01\x02\x03\x04\x05\x06") == b"P6 2 1 255\n\x01\x02\x03\x04\x05\x06"
+
+
+# --- upscaling small captures ---------------------------------------------------------
+
+
+def test_read_upscales_a_small_capture_when_imagemagick_is_there(monkeypatch):
+    calls = _fake_tesseract(monkeypatch, magick=b"BIG")
+    words = ocr.read(b"IMG", size=(400, 96))
+    assert calls[0]["argv"] == ["magick", "-", "-resize", "200%", "png:-"]
+    assert calls[0]["input"] == b"IMG"
+    assert calls[1]["input"] == b"BIG"
+    # boxes are scaled back to the capture's own pixels
+    assert (words[0]["x"], words[0]["y"]) == (11, 15)
+
+
+def test_read_without_imagemagick_ocrs_the_capture_as_is(monkeypatch):
+    calls = _fake_tesseract(monkeypatch)  # no magick installed
+    words = ocr.read(b"IMG", size=(400, 96))
+    assert calls[0]["argv"][0] == "tesseract"
+    assert calls[0]["input"] == b"IMG"
+    assert words[0]["x"] == 22
+
+
+def test_read_does_not_upscale_a_big_capture(monkeypatch):
+    calls = _fake_tesseract(monkeypatch, magick=b"BIG")
+    ocr.read(b"IMG", size=(1920, 1080))
+    assert calls[0]["argv"][0] == "tesseract"
+
+
+def test_a_failed_upscale_degrades_to_the_capture(monkeypatch):
+    calls = _fake_tesseract(monkeypatch, magick=b"", magick_ok=False)
+    words = ocr.read(b"IMG", size=(400, 96))
+    assert calls[1]["input"] == b"IMG"
+    assert words[0]["x"] == 22
+
+
+def test_find_hands_the_shots_image_size_to_the_upscaler(monkeypatch):
+    sh = _shot(kind="region", size=(400, 96), image=(400, 96))
+    calls = _fake_tesseract(monkeypatch, magick=b"BIG")
+    ocr.find(sh, b"IMG", "Send")
+    assert calls[1]["input"] == b"BIG"
 
 
 # --- find -----------------------------------------------------------------------------
@@ -250,11 +340,54 @@ def test_text_find_reuses_an_existing_shots_pixels(monkeypatch):
     assert calls[0]["input"] == ocr.ppm(100, 100, pixels)
 
 
-def test_text_find_refuses_a_shot_without_kept_pixels(monkeypatch):
-    sh = _shot(kind="region")
+def test_text_find_recaptures_a_shot_when_no_pixels_are_kept(monkeypatch):
+    # read-only mode keeps no reference pixels: text_find captures the shot's
+    # own region again and maps through the fresh transform
+    sh = _shot(kind="region", origin=(100, 50), size=(400, 300), image=(400, 300))
     monkeypatch.setattr(srv.hyprctl, "batch_query", lambda cmds: [[], []])
-    with pytest.raises(ValueError, match="no pixels kept"):
-        srv.text_find("Send", shot=sh.id)
+    captured = {}
+
+    def fake_grab(window="", region="", scale=0.0, stable=False, lossless=False):
+        captured["window"], captured["region"] = window, region
+        meta = {"target": "region", "geometry": [100, 50, 400, 300],
+                "image": [800, 600], "format": "jpeg", "scale": 2.0}
+        meta["_shot"] = {"raw": ["-g", "x"], "views": {}, "monitor": "eDP-1"}
+        return b"\xff\xd8jpeg", meta
+
+    monkeypatch.setattr(srv, "_grab_env", fake_grab)
+    _fake_tesseract(monkeypatch)
+    out = srv.text_find("Send", shot=sh.id)
+    assert (captured["window"], captured["region"]) == ("", "100,50,400x300")
+    assert out["shot"] == "s2"  # the fresh capture, not the one passed in
+    assert out["results"][0]["bounds"]["x"] == 111.0  # 100 + 22 / 2, the fresh scale
+
+
+MONITORS = [{"name": "eDP-1", "id": 0, "x": 0, "y": 0, "width": 1920, "height": 1080,
+             "scale": 1.0, "focused": True, "activeWorkspace": {"id": 1},
+             "specialWorkspace": {"id": 0}}]
+APP = {"address": "0xa1", "class": "app", "at": [100, 50], "size": [400, 300],
+       "workspace": {"id": 1}, "monitor": 0, "stableId": "18000010"}
+
+
+def test_text_find_recaptures_a_window_shot_by_its_window(monkeypatch):
+    sh = shots.add(kind="window", origin=(100, 50), size=(400, 300), scale=2.0,
+                   image=(800, 600), window="0xa1")
+    monkeypatch.setattr(srv.hyprctl, "batch_query", lambda cmds: [MONITORS, [APP]])
+    captured = {}
+
+    def fake_grab(window="", region="", scale=0.0, stable=False, lossless=False):
+        captured["window"], captured["region"] = window, region
+        meta = {"target": "window", "window": "0xa1", "geometry": [100, 50, 400, 300],
+                "image": [800, 600], "format": "jpeg", "scale": 2.0, "visible": True}
+        meta["_shot"] = {"raw": ["-g", "x"], "views": {}, "monitor": "eDP-1",
+                         "stable_id": "18000010"}
+        return b"\xff\xd8jpeg", meta
+
+    monkeypatch.setattr(srv, "_grab_env", fake_grab)
+    _fake_tesseract(monkeypatch)
+    out = srv.text_find("Send", shot=sh.id)
+    assert (captured["window"], captured["region"]) == ("0xa1", "")
+    assert out["shot"] == "s2"
 
 
 def test_text_find_is_registered_under_the_prd_name():

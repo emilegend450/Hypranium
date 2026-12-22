@@ -482,13 +482,13 @@ def text_find(
     """OCR: where visible text is on screen, for an app with no accessibility
     tree (Chrome, Electron, Qt, canvas). Captures the focused monitor, a
     `window` ("active" or an address) or a `region` "x,y,WxH", or reads an
-    existing `shot` id, and returns each match's text, confidence,
-    bounding `bounds` and centre `click_at` in GLOBAL logical coordinates,
-    plus the `shot` id they map to. `exact` keeps whole words only; a
-    phrase matches consecutive words on one line.
-    `min_confidence` (default 55) drops noisy reads, `limit` caps results
-    (default 10). OCR misses icon-only and low-contrast text: ui_tree is
-    surer when the app has a tree."""
+    existing `shot` id (captured again when its pixels are not kept), and
+    returns each match's text, confidence, bounding `bounds` and centre
+    `click_at` in GLOBAL logical coordinates, plus the `shot` id they map
+    to. `exact` keeps whole words only; a phrase matches consecutive words
+    on one line. `min_confidence` (default 55) drops noisy reads, `limit`
+    caps results (default 10). OCR misses icon-only and low-contrast text:
+    ui_tree is surer when the app has a tree."""
     safety.touch("text_find")
     if shot:
         if window or region:
@@ -498,12 +498,19 @@ def text_find(
         if problem is not None:
             raise trust.TrustError(f"{problem.text}; take a new screenshot")
         ref = shots.reference(sh.id)
-        if ref is None:
-            raise ValueError(
-                f"no pixels kept for shot {sh.id} in this session; call text_find "
-                "without shot to capture again"
-            )
-        data = ocr.ppm(*ref)
+        if ref is not None:
+            data = ocr.ppm(*ref)
+        else:
+            # no kept pixels (read-only mode keeps none): capture the shot's
+            # own target again, which a read-only session may do
+            if sh.window:
+                data, meta = _grab_env(window=sh.window)
+            else:
+                x, y = (round(v) for v in sh.origin)
+                w, h = (round(v) for v in sh.size)
+                data, meta = _grab_env(region=f"{x},{y},{w}x{h}")
+            _register_shot(meta)
+            sh = shots.get(meta["shot"])  # map through the fresh transform
     else:
         data, meta = _grab_env(window, region)
         _register_shot(meta)

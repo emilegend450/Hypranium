@@ -6,8 +6,9 @@ clickable point as-is, and the result names the shot it came from.
 The TSV parsing, the word and phrase matching and the page-segmentation
 choice are ported from deskwright
 (https://github.com/tristanmuzzu/deskwright), Apache-2.0, Copyright (c)
-tristanmuzzu. Modified for hypranium: the image is read from stdin and the
-boxes map through a shot instead of a capture origin.
+tristanmuzzu. Modified for hypranium: the image is read from stdin, small
+captures are upscaled through ImageMagick instead of Pillow, and the boxes
+map through a shot instead of a capture origin.
 """
 
 from __future__ import annotations
@@ -28,6 +29,9 @@ PSM_REGION = 6
 PSM_SCREEN = 11
 LIMIT = 10
 TIMEOUT_S = 60
+# tesseract wants roughly 300dpi text and UI text at 1:1 is closer to 96, so
+# a capture under this many pixels on its long edge is doubled first
+UPSCALE_UNDER = 700
 
 
 class OcrError(RuntimeError):
@@ -67,12 +71,37 @@ def parse_tsv(stdout: str, min_confidence: int = MIN_CONFIDENCE) -> list[dict[st
     return words
 
 
-def read(data: bytes, psm: int = PSM_REGION,
-         min_confidence: int = MIN_CONFIDENCE) -> list[dict[str, Any]]:
+def _upscale(data: bytes, size: tuple[int, int]) -> tuple[bytes, float]:
+    """The image at double size when it is small, with the factor its pixels
+    are then in. ImageMagick does it, as elsewhere in this repo; without it,
+    or when it fails, the image is unchanged at 1.0."""
+    long_edge = max(size)
+    if long_edge == 0 or long_edge >= UPSCALE_UNDER:
+        return data, 1.0
+    exe = next((e for e in ("magick", "convert") if shutil.which(e)), None)
+    if exe is None:
+        return data, 1.0
+    try:
+        proc = subprocess.run(
+            [exe, "-", "-resize", "200%", "png:-"],
+            input=data, capture_output=True, timeout=10,
+        )
+    except subprocess.TimeoutExpired:
+        return data, 1.0
+    if proc.returncode != 0 or not proc.stdout:
+        return data, 1.0
+    return proc.stdout, 2.0
+
+
+def read(data: bytes, psm: int = PSM_REGION, min_confidence: int = MIN_CONFIDENCE,
+         size: tuple[int, int] = (0, 0)) -> list[dict[str, Any]]:
     """Every legible word of an image (PNG, JPEG or PPM bytes), with
-    tesseract on stdin so nothing is written to disk."""
+    tesseract on stdin so nothing is written to disk. `size` is the image's
+    [width, height]: a small one is upscaled first and its boxes scaled back,
+    so they stay in the image's own pixels."""
     if not available():
         raise OcrError("this needs tesseract (tesseract-ocr) and it is not installed")
+    data, factor = _upscale(data, size)
     try:
         proc = subprocess.run(
             ["tesseract", "stdin", "stdout", "--psm", str(psm), "tsv"],
@@ -84,7 +113,12 @@ def read(data: bytes, psm: int = PSM_REGION,
         raise OcrError(
             f"tesseract failed: {proc.stderr.decode(errors='replace').strip()[:300]}"
         )
-    return parse_tsv(proc.stdout.decode(errors="replace"), min_confidence)
+    words = parse_tsv(proc.stdout.decode(errors="replace"), min_confidence)
+    if factor != 1.0:
+        for word in words:
+            for key in ("x", "y", "width", "height"):
+                word[key] = round(word[key] / factor)
+    return words
 
 
 def match(words: list[dict[str, Any]], needle: str,
@@ -146,7 +180,7 @@ def find(sh: shots.Shot, data: bytes, needle: str, min_confidence: int = 0,
     if not needle:
         raise OcrError("text is required: the visible string to look for")
     psm = PSM_SCREEN if sh.kind == "monitor" else PSM_REGION
-    words = read(data, psm, min_confidence or MIN_CONFIDENCE)
+    words = read(data, psm, min_confidence or MIN_CONFIDENCE, size=sh.image)
     results = locate(sh, words, needle, exact)
     out: dict[str, Any] = {
         "shot": sh.id,
