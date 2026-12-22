@@ -318,3 +318,42 @@ def test_the_cli_exit_code_for_a_ui_wait(tree):
     assert verbs.render("wait_for", {"event": "ui", "window": "0xb", "role": "label",
                                      "name": "Saved"}) == \
         'ui window=0xb role=label name=Saved'
+
+
+def test_enabled_waits_for_the_control_to_become_enabled(tree):
+    tree(([_el("Save", states=frozenset())], {}),
+         ([_el("Save", states=frozenset({8}))], {}))
+    out = srv.wait_for("ui", match="Save", window="0xb", state="enabled")
+    assert out["name"] == "Save" and out["enabled"] is True
+    assert out.get("already") is not True
+
+
+def test_checked_and_focused_read_the_control_state(tree):
+    tree(([_el("Box", states=frozenset({4}))], {}))
+    assert srv.wait_for("ui", match="Box", window="0xb", state="checked")["checked"] is True
+    tree(([_el("Field", states=frozenset({12}))], {}))
+    assert srv.wait_for("ui", match="Field", window="0xb", state="focused")["focused"] is True
+
+
+def test_a_state_that_never_comes_times_out_naming_it(tree):
+    tree(([_el("Save", states=frozenset())], {}))
+    out = srv.wait_for("ui", match="Save", window="0xb", state="enabled", timeout_s=1)
+    assert "is not enabled after 1s" in out and "enabled=false" in out
+
+
+def test_gone_does_not_mix_with_another_state(tree):
+    with pytest.raises(ValueError, match="does not mix with state"):
+        srv.wait_for("ui", match="Save", window="0xb", gone=True, state="enabled")
+
+
+def test_a_window_that_dies_ends_the_wait_at_once(tree):
+    state = tree(([_el("Other")], {}))
+
+    def read():  # the window closes after the first read
+        tree.clients.clear()
+        return [], {}
+
+    state["reads"] = [read]
+    out = srv.wait_for("ui", match="Save", window="0xb", timeout_s=10)
+    assert "0xb closed" in out
+    assert tree.clock.slept == [srv._UI_WAIT_STEP]  # one step, not the whole timeout

@@ -82,6 +82,12 @@ WindowAction = Literal[
 WorkspaceAction = Literal["workspace", "move_window", "toggle_special"]
 _WORKSPACE_ACTIONS = frozenset(get_args(WorkspaceAction))
 ClipboardAction = Literal["read", "write"]
+WaitState = Literal["", "present", "gone", "enabled", "checked", "focused"]
+Assertion = Literal[
+    "window_exists", "window_focused", "workspace_active",
+    "ui_present", "ui_absent", "ui_enabled", "ui_checked", "ui_focused",
+    "shot_fresh",
+]
 WaitEvent = Literal[
     "window_open", "window_close", "workspace", "title_change",
     "layer_open", "layer_close", "urgent", "screencast",
@@ -832,13 +838,14 @@ def _tree_frame(
 
 def _ui_read(
     window: str = "", name: str = "", actionable: bool = True, handles: bool = False,
-    offset: int = 0,
+    offset: int = 0, scope: dict[str, Any] | None = None,
 ) -> list[Any] | str:
     """Shared body of the `ui_tree` tool: a window's accessible elements with
     global click points and current values, or a fall-back-to-vision
     message. Reused by `then='ui'` fusion and click-by-name resolution.
     `offset` counts elements in walk order, before the window-rect filter
-    below, so the pages of one tree neither overlap nor skip."""
+    below, so the pages of one tree neither overlap nor skip. `scope`, when
+    given, receives the bus and frame the read used, for a caller's guard."""
     client = _resolve_window(window)
     _freshen(client)
     cls = client.get("class", "the window")
@@ -847,6 +854,8 @@ def _ui_read(
         if isinstance(got, str):
             return got
         bus, frame, exact = got
+        if scope is not None:
+            scope["bus"], scope["frame"] = bus, frame
         with contextlib.suppress(Exception):  # a note only: never fails the read
             if _gtk4(bus, frame[0]):
                 _gtk4_windows.add(client["address"])
@@ -965,6 +974,76 @@ def ui(
         view = _with_hidden_note(window, _ui_read(window, name, actionable, offset=offset))
     trust.remember_seat()  # a fresh read re-arms the strict seat guard
     return view
+
+
+@journal.journaled("observe")
+def ui_find(
+    window: str = "", name: str = "", role: str = "", actionable: bool = True,
+    offset: int = 0,
+) -> list[Any] | str:
+    """Search a window's accessibility tree by name and/or role (substring,
+    case-insensitive; role is the toolkit's role name, so 'button' finds push
+    and toggle buttons). Each match is {index, role, name, x, y, ref, ...}
+    with the same values ui_tree reports, and `ref` names that exact object:
+    pass it to ui_act(ref=...) to target it, and check its identity there
+    with expect_name/expect_role. `window`: an address (default: focused);
+    `actionable` (default) keeps interactive roles. 60 per call, `offset`
+    takes the next page. A miss lists the nearest names it read."""
+    if offset < 0:
+        raise ValueError(f"offset {offset}: it counts elements from 0")
+    if not name and not role:
+        raise ValueError("pass name or role: without one this lists the whole tree, "
+                         "which ui_tree does")
+    safety.touch("ui_find")
+    client = _resolve_window(window)
+    _freshen(client)
+    cls = client.get("class", "the window")
+    try:
+        got = _tree_frame(client)
+        if isinstance(got, str):
+            return got
+        bus, frame, _exact = got
+        report: dict[str, Any] = {}
+        elements, truncated = a11y.find_elements(
+            bus, frame[0], frame[1], name=name, role=role, actionable=actionable,
+            max_results=offset + UI_PAGE + 1,
+            page_only=not name and _browser(cls), report=report,
+        )
+    except a11y.A11yError as exc:
+        return (f"accessibility read failed: {exc}; use {_name('screenshot')} + "
+                f"{_name('zoom')} instead")
+    trust.remember_seat()  # a fresh read re-arms the strict seat guard
+    more = len(elements) > offset + UI_PAGE
+    page = elements[offset:offset + UI_PAGE]
+    ax, ay = client["at"]
+    aw, ah = client["size"]
+    out: list[Any] = []
+    for i, e in enumerate(page, start=offset):
+        ex, ey, ew, eh = e["extent"]
+        x, y = ax + ex + ew // 2, ay + ey + eh // 2
+        if not (ax <= x < ax + aw and ay <= y < ay + ah):
+            continue
+        item: dict[str, Any] = {"index": i, "role": e["role"], "name": e["name"],
+                               "x": x, "y": y, "ref": f"{e['svc']}|{e['path']}"}
+        if not e["clickable"]:
+            item["clickable"] = False
+        for key in ("value", "percent", "checked", "action"):
+            if key in e:
+                item[key] = e[key]
+        out.append(item)
+    if not out:
+        what = " and ".join(f"{k} {v!r}" for k, v in (("name", name), ("role", role)) if v)
+        tail = ""
+        if truncated:
+            tail = (f"; it stopped after reading {a11y.WALK_BUDGET} elements of a large "
+                    "tree, so a match may lie beyond them")
+        if more:
+            tail += f"; more follow, call ui_find again with offset={offset + UI_PAGE}"
+        return f"no elements matching {what} in {cls}{tail}{_missed(report)}"
+    if more:
+        out.append({"note": f"showing elements {offset} to {offset + len(page) - 1}; more "
+                            f"follow, call ui_find again with offset={offset + UI_PAGE}"})
+    return out
 
 
 # windows whose ui reads already said they are not on screen: said once a
@@ -2071,6 +2150,9 @@ def click_ui(
     background: bool | None = None,
     value: float | None = None,
     text: str | None = None,
+    ref: str = "",
+    expect_name: str = "",
+    expect_role: str = "",
 ) -> list[Any] | str:
     """Click a control by accessible `name` (an exact name wins, else a
     substring, folded as in ui_tree) or by `mark` N from the last marks. On the
@@ -2092,12 +2174,17 @@ def click_ui(
     password field needs allow_auth=true). A field with no accessibility
     text (Chromium's web inputs) in a background window takes the app's
     focus and gets ctrl+a, then the text, as keys. The result reads it
-    back."""
+    back.
+    `ref` takes one from ui_find instead of a name. `expect_name` and
+    `expect_role` are checked against the LIVE control before anything
+    happens: a mismatch refuses, naming what was expected and what is there
+    now. A modal dialog in the window scopes it: acting outside the dialog
+    is refused. A password field's contents are never read back."""
     _check_then(then)
     safety.touch("click_ui")
     trust.guard_seat()
-    if bool(name) == bool(mark):
-        raise ValueError("pass exactly one of `name` or `mark`")
+    if sum(map(bool, (name, mark, ref))) != 1:
+        raise ValueError("pass exactly one of `name`, `mark` or `ref`")
     setting = value is not None or text is not None
     if setting:
         # every argument is checked before the control is looked up
@@ -2140,14 +2227,49 @@ def click_ui(
                    "role": item.get("role", ""), "_unsure": item.get("unsure", False)}
         if "field" in item:
             control["_field"] = item["field"]
+    elif ref:
+        client = _resolve_window(window)
+        _freshen(client)
+        svc, path = _parse_ref(ref)
+        bus = a11y.connect()
+        now = a11y.element_now(bus, svc, path)
+        if now is None:
+            raise ValueError(
+                f"ref {ref!r} no longer resolves: the tree changed since ui_find; call it again")
+        got = _tree_frame(client)
+        if isinstance(got, str):
+            raise ValueError(f"{got}; so the ref cannot be checked against {client['address']}")
+        _bus, frame, _exact = got
+        if not a11y.is_descendant(bus, (svc, path), frame):
+            raise ValueError(
+                f"ref {ref!r} is not a control of {client['address']}: it may be another "
+                "window's; call ui_find again")
+        ext = now["extent"]
+        if ext is None:
+            raise ValueError(f"ref {ref!r} has no usable geometry; call ui_find again")
+        ax, ay = client["at"]
+        aw, ah = client["size"]
+        ex, ey, ew, eh = ext
+        x, y = ax + ex + ew // 2, ay + ey + eh // 2
+        if not (ax <= x < ax + aw and ay <= y < ay + ah):
+            # the window rect is authoritative: a widget it did not lay out
+            # can report a point over some other window
+            raise ValueError(
+                f"ref {ref!r} lies outside {client['address']} (at ({x}, {y})): the window "
+                "may have scrolled or changed; call ui_find again")
+        desc = f"{now['role']} {now['name']!r}"
+        control = {"_svc": svc, "_path": path, "role": now["role"],
+                   "_field": a11y.field_role(bus, svc, path) is not None}
+        scope = {"bus": bus, "frame": frame}
     else:
         client = _resolve_window(window)
         _freshen(client)
         # the agent's own read of the window, checked live, when it holds;
         # it already applied the name and the index
         recalled = None if setting else _recalled_control(client, name, index)
+        scope: dict[str, Any] = {}
         elements = ([recalled] if recalled is not None
-                    else _ui_read(client["address"], name=name, handles=True))
+                    else _ui_read(client["address"], name=name, handles=True, scope=scope))
         if isinstance(elements, str):
             head, _, near = elements.partition("\n")
             # the nearest names go in a block of their own: a journal keeps
@@ -2171,6 +2293,10 @@ def click_ui(
         x, y = e["x"], e["y"]
         desc = f"{e['role']} {e['name']!r}"
         control = e
+    if expect_name or expect_role:
+        _expect_control(control, expect_name, expect_role)
+    if not mark:  # a mark's stored reference has no frame to scope
+        _guard_modal(scope.get("bus"), scope.get("frame"), client, control)
     if setting:
         # a set needs no pointer and no focus in any window, so the human's
         # window and a background one take the same path; decide() is asked
@@ -2221,13 +2347,88 @@ def click_ui(
     trust.check_click_point(now, x, y, allow_auth, focused=True)
     hinput.click(x, y, button=button, double=double)
     trust.remember_seat()
+    state = _after_state(control)
     # observe the CLICKED window, not whatever holds focus after the click
     # (the click itself may have spawned a dialog that stole it)
-    return _acted(
-        f"clicked {desc} at ({x}, {y}) in {client.get('class', '')}",
-        then,
-        window=client["address"],
-    )
+    line = f"clicked {desc} at ({x}, {y}) in {client.get('class', '')}"
+    return _acted(line + (f"; {state}" if state else ""), then, window=client["address"])
+
+
+def _parse_ref(ref: str) -> tuple[str, str]:
+    """The (service, object path) a ui_find reference names, "svc|path"."""
+    svc, _, path = ref.partition("|")
+    if not svc or not path.startswith("/"):
+        raise ValueError(f"malformed ref {ref!r}: take one from ui_find")
+    return svc, path
+
+
+def _expect_control(control: dict[str, Any], expect_name: str, expect_role: str) -> None:
+    """Refuse unless the control still is the one expected, read LIVE now: a
+    name (substring, folded as ui_tree folds) and a role (substring of the
+    toolkit's role name). The identity must hold for the object acted on,
+    not for whatever an earlier read happened to list."""
+    svc, path = control.get("_svc"), control.get("_path")
+    if not (isinstance(svc, str) and isinstance(path, str)):
+        raise trust.TrustError(
+            "cannot verify the expected identity: this control was not resolved through "
+            "the accessibility tree; nothing was done")
+    bus = a11y.connect()
+    now = a11y.element_now(bus, svc, path)
+    if now is None:
+        raise trust.TrustError(
+            f"refusing to act: expected {expect_name!r} {expect_role!r}, but the control no "
+            f"longer answers at {svc} {path}; call ui_find again")
+    if expect_name and not a11y.name_matcher(expect_name)(now["name"]):
+        raise trust.TrustError(
+            f"refusing to act: expected name {expect_name!r}, found {now['name']!r} "
+            f"[{now['role']}]. The tree moved; call ui_find again")
+    if expect_role and expect_role.strip().casefold() not in now["role"].casefold():
+        raise trust.TrustError(
+            f"refusing to act: expected role {expect_role!r}, found [{now['role']}] "
+            f"{now['name']!r}. The tree moved; call ui_find again")
+
+
+def _guard_modal(
+    bus: a11y.Bus | None, frame: tuple[str, str] | None,
+    client: dict[str, Any], control: dict[str, Any],
+) -> None:
+    """Refuse acting outside a modal dialog: one up in the window holds its
+    input wherever the target is. `bus` and `frame` are the read that found
+    the control; with none there is nothing to scope (a mark's stored
+    reference has no frame)."""
+    if bus is None or frame is None:
+        return
+    modal = a11y.modal_dialog(bus, frame)
+    if modal is None:
+        return
+    svc, path = control.get("_svc"), control.get("_path")
+    if isinstance(svc, str) and isinstance(path, str) and a11y.is_descendant(
+            bus, (svc, path), (modal["svc"], modal["path"])):
+        return
+    raise trust.TrustError(
+        f"a modal dialog is open in {client.get('class', 'the window')} ({modal['role']} "
+        f"{modal['name']!r}) and it holds the window's input: act inside it instead "
+        f"(read it with {_name('ui')}, window={client['address']!r})")
+
+
+def _after_state(control: dict[str, Any]) -> str:
+    """The control's state after an action, for the result line: read live,
+    and a password field's contents are never read. "" when there is
+    nothing to say, or the read fails (the action already happened)."""
+    svc, path = control.get("_svc"), control.get("_path")
+    if not (isinstance(svc, str) and isinstance(path, str)):
+        return ""
+    if control.get("role") == "password text":
+        return "password field: not read back"
+    try:
+        bus = a11y.connect()
+        reading = a11y.current_value(bus, svc, path)
+    except Exception:  # a report only: never a reason to fail a done action
+        return ""
+    if not reading:
+        return ""
+    return "now: " + ", ".join(
+        f"{k}={str(v).lower() if isinstance(v, bool) else repr(v)}" for k, v in reading.items())
 
 
 # Hyprland's modifier names for sendshortcut, from input.MODS' wtype names
@@ -2732,6 +2933,8 @@ def _click_in_background(
         msg += ("; the app now reports it focused (it is not pressed; check what a key "
                 f"does with {_name('ui')})" if a11y.is_focused(bus, svc, path) else
                 "; the app does not report it focused")
+    elif control.get("role") == "password text":
+        msg += "; password field: its contents are never read back"
     elif not is_text:  # focus is not a value: a field reads the same after it
         after = a11y.current_value(bus, svc, path)
         state = ", ".join(f"{k}={str(v).lower() if isinstance(v, bool) else repr(v)}"
@@ -4063,6 +4266,109 @@ def health_check() -> str:
     return f"{report}\n(doctor exit {code})"
 
 
+@journal.journaled("observe")
+def assert_state(
+    condition: Assertion, target: str = "", window: str = "", name: str = "", shot: str = ""
+) -> dict[str, Any]:
+    """Prove a state instead of assuming it: one condition, checked once,
+    answered {ok, evidence, detail} - never a bare boolean, and a false
+    answer is a result, not an error.
+
+    window_exists / window_focused: `target` is a window address ("" = the
+    active window). workspace_active: `target` is a workspace (number, name
+    or special:name). ui_present / ui_absent / ui_enabled / ui_checked /
+    ui_focused: `window` (default focused) and `name`, a control as ui_tree
+    matches it. shot_fresh: `shot` is a capture id from screen_shot or
+    screen_zoom; fresh means its window still exists and has not moved,
+    resized or left the screen."""
+    safety.touch(f"assert_state:{condition}")
+
+    def answer(ok: bool, evidence: dict[str, Any], detail: str) -> dict[str, Any]:
+        return {"ok": bool(ok), "evidence": evidence, "detail": detail}
+
+    if condition in ("window_exists", "window_focused"):
+        try:
+            client = _resolve_window(target)
+        except ValueError as exc:
+            return answer(False, {"target": target or "active", "error": str(exc)},
+                          f"no window to check: {exc}")
+        if condition == "window_exists":
+            return answer(True, {"address": client["address"], "class": client.get("class"),
+                                 "title": client.get("title"),
+                                 "workspace": client.get("workspace")},
+                          f"{client['address']} is {client.get('class')} "
+                          f"{client.get('title')!r}")
+        active = _active_address()
+        ok = str(active or "").lower() == str(client["address"]).lower()
+        return answer(
+            ok, {"address": client["address"], "active": active},
+            f"{client['address']} is "
+            + ("the active window" if ok else f"not active, {active} is"))
+    if condition == "workspace_active":
+        if not target:
+            raise ValueError("workspace_active needs `target`: the workspace to check")
+        ws = hyprctl.query("activeworkspace") or {}
+        ref = target.strip()
+        ok = ref in {str(ws.get("name", "")), str(ws.get("id", ""))} or bg.matches(ref, ws)
+        return answer(ok, {"asked": target, "id": ws.get("id"), "name": ws.get("name")},
+                      f"the active workspace is {ws.get('name')!r} (id {ws.get('id')})")
+    if condition == "shot_fresh":
+        if not shot:
+            raise ValueError("shot_fresh needs `shot`: the capture id to check")
+        try:
+            sh = shots.get(shot)
+        except shots.ShotError as exc:
+            return answer(False, {"shot": shot, "error": str(exc)}, str(exc))
+        problem = _shot_problem(sh)
+        return answer(
+            problem is None,
+            {"shot": sh.id, "window": sh.window,
+             "problem": None if problem is None else problem.text},
+            f"{sh.id} is fresh" if problem is None else f"{sh.id} is stale: {problem.text}")
+    # the ui conditions
+    if not name:
+        raise ValueError(f"{condition} needs `name`: the control to look for")
+    client = _resolve_window(window)
+    _freshen(client)
+    cls = client.get("class", "the window")
+    try:
+        got = _tree_frame(client)
+        if isinstance(got, str):
+            return answer(False, {"window": client["address"], "tree": got}, got)
+        bus, frame, _exact = got
+        report: dict[str, Any] = {}
+        elements, cut = a11y.find_elements(
+            bus, frame[0], frame[1], name=name, actionable=False, max_results=20,
+            report=report)
+    except a11y.A11yError as exc:
+        return answer(False, {"window": client["address"], "error": str(exc)},
+                      f"accessibility read failed: {exc}")
+    exact = [e for e in elements if a11y.same_name(e["name"], name)] or elements
+    if not exact:
+        evidence = {"window": client["address"], "matches": 0, "truncated": cut,
+                    "nearest": report.get("near") or []}
+        detail = f"no control named like {name!r} in {cls}"
+        if cut:
+            detail += " (the read stopped early, so absence is not proven)"
+        if evidence["nearest"]:
+            detail += f"; nearest: {evidence['nearest']}"
+        return answer(False, evidence, detail)
+    e = exact[0]
+    known = a11y.flags(e.get("states") or frozenset())
+    evidence = {"window": client["address"], "role": e["role"], "name": e["name"], **known}
+    if "value" in e and not isinstance(e["value"], str):
+        evidence["value"] = e["value"]
+    if condition == "ui_absent":
+        return answer(False, evidence, f"{e['role']} {e['name']!r} is there")
+    if condition == "ui_present":
+        return answer(True, evidence, f"{e['role']} {e['name']!r} is there")
+    want = condition.removeprefix("ui_")
+    ok = known.get(want, False)
+    return answer(ok, evidence,
+                  f"{e['role']} {e['name']!r} is {want}" if ok
+                  else f"{e['role']} {e['name']!r} is not {want}: {known}")
+
+
 # The one tool that both reads and writes: a clipboard READ is the agent
 # looking at something the human owns (an observation a privacy audit
 # wants), a WRITE changes state (an action replay re-issues).
@@ -4284,7 +4590,7 @@ def _already_satisfied(event: str, needle: str) -> dict[str, Any] | None:
 @journal.journaled("observe")
 def wait_for(
     event: WaitEvent, match: str = "", timeout_s: float = 10, window: str = "",
-    gone: bool = False,
+    gone: bool = False, state: WaitState = "",
 ) -> list[Any] | dict[str, Any] | str:
     """Block until a compositor event happens. layer_open and layer_close
     are launchers and popups (match the namespace, e.g. 'wofi'); scratchpad
@@ -4296,7 +4602,9 @@ def wait_for(
     window_open matches the class or the title, one set just after the
     window opened included. ui_tree waits until a control whose name contains
     `match` (folded as in ui_tree) is in `window`'s tree, or with gone=true is
-    not; it returns the control, or the nearest names. timeout_s 1-60,
+    not; `state` narrows it: present (the default), gone, enabled, checked or
+    focused (the control's own state, read live). It returns the control, or
+    the nearest names, and returns at once when the window closes. timeout_s 1-60,
     default 10. Returns the event or a timeout note. An event that came
     after your last action, while you decided to wait, returns at once with
     `already: true`; one from before that action never does. A filtered
@@ -4304,12 +4612,17 @@ def wait_for(
     layer mapped, scratchpad shown, control there) also returns at once
     with `already: true`. Other tools run while it waits. Use it after
     actions with delayed effects (an app start, a page load)."""
+    if state and event != "ui":
+        raise ValueError(f"state={state!r} narrows a ui event wait; {event} has no state")
+    if gone and state not in ("", "gone"):
+        raise ValueError(f"gone=true waits for absence, so it does not mix with state={state!r}")
     needle = match.lower()
     names = _wait_names(event, needle, window, gone)
     safety.touch(f"wait_for:{event}")
     timeout_s = min(max(timeout_s, 1.0), 60.0)
     if event == "ui":
-        return _ui_wait(window, match, bool(gone), timeout_s)
+        want = "" if state in ("", "present", "gone") else state
+        return _ui_wait(window, match, bool(gone) or state == "gone", timeout_s, want=want)
     matcher = _event_matcher(needle)
 
     feed, mark, used = _wait_feed()
@@ -4396,7 +4709,7 @@ def _ui_wait_hit(
 
 
 def _ui_wait(
-    window: str, match: str, gone: bool, timeout_s: float,
+    window: str, match: str, gone: bool, timeout_s: float, want: str = "",
 ) -> list[Any] | dict[str, Any] | str:
     """ui_wait(event='ui'): read the window's tree every _UI_WAIT_STEP
     until a control named like `match` is there (or with `gone`, is not),
@@ -4412,6 +4725,7 @@ def _ui_wait(
     first, woke = True, False
     report: dict[str, Any] = {}
     near: list[str] = []
+    last_seen: dict[str, bool] = {}
     cut, failed = False, ""
     with _lock_released():
         while True:
@@ -4430,9 +4744,17 @@ def _ui_wait(
             if got is not None:
                 found, report, proven, cut = got
                 failed = ""
-                if found and not gone:
+                if found and not gone and not want:
                     hit = _ui_wait_hit(found, match, now, proven)
                     return {**hit, "already": True} if first else hit
+                if found and not gone:
+                    e = next((e for e in found if a11y.same_name(e["name"], match)),
+                             found[0])
+                    last_seen = a11y.flags(e.get("states") or frozenset())
+                    if last_seen.get(want):
+                        hit = _ui_wait_hit([e], match, now, proven)
+                        hit[want] = True
+                        return {**hit, "already": True} if first else hit
                 if gone and not found and not cut and not report.get("placeholder"):
                     out = {"event": "ui", "window": addr, "gone": True}
                     return {**out, "already": True} if first else out
@@ -4452,6 +4774,11 @@ def _ui_wait(
     elif gone and cut:
         head = (f"timeout: {cls} has more elements than a read takes ({a11y.WALK_BUDGET}), "
                 f"so whether {match!r} is gone is not known after {after}")
+    elif want:
+        head = f"timeout: {match!r} in {cls} is not {want} after {after}"
+        if last_seen:
+            head += " (last read: " + ", ".join(
+                f"{k}={str(v).lower()}" for k, v in last_seen.items()) + ")"
     elif gone:
         head = f"timeout: a control named like {match!r} is still in {cls} after {after}"
     else:
@@ -5153,6 +5480,13 @@ _READONLY_DOCS = {
     value. `window`: an address (default: focused); `name` filters the
     marks. Without ImageMagick it returns the legend alone, with points;
     with no tree, a note (then screen_shot + screen_zoom).""",
+    "ui_find": """Search a window's accessibility tree by name and/or role
+    (substring, case-insensitive; role is the toolkit's role name, so 'button'
+    finds push and toggle buttons). Each match is {index, role, name, x, y,
+    ref, ...} with the same values ui_tree reports, and `ref` names that exact
+    object for a later read. `window`: an address (default: focused);
+    `actionable` (default) keeps interactive roles. 60 per call, `offset`
+    takes the next page. A miss lists the nearest names it read.""",
     "binds": """The owner's Hyprland keybinds: combo, action, arg, and a description
     when the config has one; read them to understand the owner's workflows.
     Action `lua` means a Lua config (every bind on Hyprland 0.57+), where
@@ -5164,7 +5498,8 @@ _READONLY_DOCS = {
 # descriptions at registration time, hence the swap first). Acting tools
 # register only outside read-only mode; clipboard is double-gated: opt-in
 # env, never read-only.
-_OBSERVE_TOOLS = (desktop, screenshot, zoom, ui, marks, binds, wait_for, health_check)
+_OBSERVE_TOOLS = (desktop, screenshot, zoom, ui, ui_find, marks, binds, wait_for,
+                  assert_state, health_check)
 if READONLY:
     for _observe_tool in _OBSERVE_TOOLS:
         _observe_tool.__doc__ = _READONLY_DOCS.get(
@@ -5183,6 +5518,8 @@ _TITLES = {
     "binds": "List keybinds",
     "wait_for": "Wait for a desktop event",
     "health_check": "Diagnose the setup",
+    "ui_find": "Find controls in a window",
+    "assert_state": "Assert a state",
     "pointer": "Mouse",
     "keyboard": "Keyboard",
     "click_ui": "Click or set a control by name",

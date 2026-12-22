@@ -34,7 +34,7 @@ def wired_bg(monkeypatch):
         return dict(CLIENT, xwayland=s["xwayland"])
 
     monkeypatch.setattr(srv, "_resolve_window", resolve)
-    def ui_read(w="", name="", actionable=True, handles=False, offset=0):
+    def ui_read(w="", name="", actionable=True, handles=False, offset=0, scope=None):
         item = {"role": s["role"], "name": "Save" if s["role"] != "text" else "Name",
                 "x": 150, "y": 80, "clickable": True}
         if handles and s["frame_sure"]:  # like the real one: handles only when asked
@@ -1311,7 +1311,8 @@ def test_focusing_a_gtk3_field_is_refused_when_hyprland_focuses_on_activate(wire
 
 def test_a_field_is_told_by_its_flag_not_its_role_name(wired_bg, monkeypatch):
     # GTK4 calls a text field "text box"; pressing its action would activate it
-    monkeypatch.setattr(srv, "_ui_read", lambda w="", name="", actionable=True, handles=False: [
+    monkeypatch.setattr(srv, "_ui_read",
+                        lambda w="", name="", actionable=True, handles=False, scope=None: [
         {"role": "text box", "name": "Name", "x": 150, "y": 80, "clickable": True,
          "_svc": "svc", "_path": "/name", "_field": True}])
     srv.click_ui(name="Name", window="0xa")
@@ -1338,7 +1339,7 @@ def test_then_ui_after_a_background_press_that_closed_its_window_shows_no_other(
     wired_bg, monkeypatch
 ):
     # the focused window is the human's, not the closed window's parent
-    def gone(w="", name="", actionable=True, handles=False):
+    def gone(w="", name="", actionable=True, handles=False, scope=None):
         if w == "0xa" and not handles:
             raise ValueError("window '0xa' not found")
         return [{"role": "push button", "name": "Save", "x": 1, "y": 1, "clickable": True,
@@ -1492,7 +1493,7 @@ def test_typing_a_password_with_consent_is_not_read_back(wired_bg):
 
 
 def test_then_ui_says_gone_only_when_the_window_is(wired_bg, monkeypatch):
-    def fails(w="", name="", actionable=True, handles=False):
+    def fails(w="", name="", actionable=True, handles=False, scope=None):
         if not handles:
             raise ValueError("busctl timed out")
         return [{"role": "push button", "name": "Save", "x": 1, "y": 1, "clickable": True,
@@ -1505,7 +1506,8 @@ def test_then_ui_says_gone_only_when_the_window_is(wired_bg, monkeypatch):
 
 def test_sequence_then_ui_reads_the_window_its_steps_named(wired_bg, monkeypatch):
     seen = []
-    monkeypatch.setattr(srv, "_ui_read", lambda w="", name="", actionable=True, handles=False:
+    monkeypatch.setattr(
+        srv, "_ui_read", lambda w="", name="", actionable=True, handles=False, scope=None:
                         seen.append(w) or [{"role": "push button", "name": "Save", "x": 1,
                                             "y": 1, "clickable": True, "_svc": "svc",
                                             "_path": "/save", "_field": False}])
@@ -2061,7 +2063,7 @@ def gtk4(wired_bg, monkeypatch):
     def index():
         return next(k for k, row in enumerate(_GTK4_CONTROLS) if row[0] == g["target"])
 
-    def ui_read(w="", name="", actionable=True, handles=False, offset=0):
+    def ui_read(w="", name="", actionable=True, handles=False, offset=0, scope=None):
         i = index()
         role = {7: "check box", 44: "radio button", 11: "combo box", 62: "toggle button"}.get(
             _GTK4_CONTROLS[i][1], "push button")

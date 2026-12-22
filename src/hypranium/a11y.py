@@ -55,6 +55,7 @@ _STATE_ENABLED, _STATE_SENSITIVE, _STATE_SHOWING, _STATE_VISIBLE = 8, 24, 25, 30
 _STATE_FOCUSED = 12
 _STATE_EDITABLE = 7
 _STATE_BUSY = 3  # a web document that is still loading
+_STATE_MODAL = 16  # a dialog that holds the window's input
 
 # AtspiRelationType: a label names a field through these
 _REL_LABEL_FOR, _REL_LABELLED_BY = 1, 2
@@ -600,6 +601,11 @@ def _name(bus: Bus, svc: str, path: str) -> str:
         return ""
 
 
+def role_label(role_num: int) -> str:
+    """The canonical name of an AtspiRole number, "" for an unknown one."""
+    return _ROLE_NAMES[role_num] if 0 <= role_num < len(_ROLE_NAMES) else ""
+
+
 def _role_num(bus: Bus, svc: str, path: str) -> int:
     try:
         return int(bus.call(svc, path, _ACCESSIBLE, "GetRole")[0])
@@ -745,6 +751,16 @@ def _percent(current: float, low: float, high: float) -> dict[str, int]:
     NaN or infinity (round() raises on them, which failed the whole read)."""
     pct = (current - low) / (high - low) * 100
     return {"percent": round(pct)} if math.isfinite(pct) else {}
+
+
+def flags(states: set[int] | frozenset[int]) -> dict[str, bool]:
+    """The states a caller asks about by name. `enabled` also takes SENSITIVE,
+    which toolkits set instead of ENABLED (as _clickable_now does)."""
+    return {
+        "enabled": _STATE_ENABLED in states or _STATE_SENSITIVE in states,
+        "checked": _STATE_CHECKED in states,
+        "focused": _STATE_FOCUSED in states,
+    }
 
 
 def _clickable_now(states: set[int]) -> bool:
@@ -976,6 +992,7 @@ def find_elements(
     app_svc: str,
     app_path: str,
     name: str = "",
+    role: str = "",
     actionable: bool = True,
     max_nodes: int = WALK_BUDGET,
     max_results: int = 60,
@@ -986,7 +1003,8 @@ def find_elements(
     truncated). Elements carry logical WINDOW-relative extents (the caller
     adds the window origin). Chromium web bounds are calibrated against
     their native container; the toolkit's raw units stay inside this module.
-    Filters by `name` (contained, folded as fold_name folds) and, when
+    Filters by `name` (contained, folded as fold_name folds), by `role`
+    (a substring of the canonical role name, case-insensitive) and, when
     `actionable`, to interactive roles. `truncated` is True when the walk hit
     the max_nodes budget before exhausting the tree, so the caller can tell
     'nothing there' from 'stopped early' instead of reporting a false
@@ -1058,6 +1076,8 @@ def find_elements(
         nm = walk.name((svc, path))
         if match is not None and nm and role_num in _NEAR_ROLES and len(near) < _NEAR_MAX:
             near.setdefault(nm[:200], None)
+        if role and role.casefold() not in role_label(role_num).casefold():
+            continue
         if (match is not None and not match(nm)) or (svc, path) in seen:
             continue
         if match is not None and role_num == _LABEL_ROLE:
@@ -1598,6 +1618,47 @@ def showing_fields(
     replies = bus.call_many([(svc, path, _ACCESSIBLE, "GetState") for svc, path, _r in fields])
     return [f for f, reply in zip(fields, replies, strict=True)
             if _STATE_SHOWING in _read("states", reply)]
+
+
+# the roles a modal dialog comes in: alert, dialog, frame, window,
+# notification, info bar. Its state is read only on those, so the scan of a
+# window costs one role read per object.
+_MODAL_ROLES = frozenset({2, 16, 23, 69, 101, 102})
+_MODAL_SCAN = 1000  # objects a modal scan reads: a dialog sits near the top
+
+
+def modal_dialog(bus: Bus, root: tuple[str, str], max_nodes: int = _MODAL_SCAN
+                  ) -> dict[str, Any] | None:
+    """The showing modal dialog open in this window, or None: {svc, path,
+    role, name}. A window with a modal up sends input to the dialog, wherever
+    the rest of its controls are, so an action outside it would land
+    somewhere else than it names."""
+    walk = _Walk(bus, root, max_nodes, fields=("role",), state_roles=_MODAL_ROLES)
+    for node in walk:
+        if walk.role(node) not in _MODAL_ROLES:
+            continue
+        states = walk.states(node)
+        if _STATE_MODAL in states and _STATE_SHOWING in states:
+            return {"svc": node[0], "path": node[1], "role": role_label(walk.role(node))
+                    or "dialog", "name": walk.name(node)}
+    return None
+
+
+def is_descendant(
+    bus: Bus, node: tuple[str, str], ancestor: tuple[str, str], depth: int = 64
+) -> bool:
+    """Whether `node` is `ancestor` or lies under it, by the Parent property.
+    False when the chain cannot be read."""
+    cur = node
+    for _ in range(depth):
+        if cur == ancestor:
+            return True
+        try:
+            parent = bus.prop(cur[0], cur[1], _ACCESSIBLE, "Parent")
+            cur = (str(parent[0]), str(parent[1]))
+        except (CallRefused, ValueError, TypeError, IndexError):
+            return False
+    return False
 
 
 def parent_name(bus: Bus, svc: str, path: str) -> str:

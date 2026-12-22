@@ -225,6 +225,15 @@ def session_switch_untouched(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_live_modal(monkeypatch):
+    """No modal dialog is open, unless a test says otherwise.
+
+    Same rule: finding one walks the developer's own open windows.
+    """
+    monkeypatch.setattr(a11y, "modal_dialog", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
 def no_live_screen(monkeypatch):
     """grim and Hyprland's on-screen notice fail unless a test stubs them.
 

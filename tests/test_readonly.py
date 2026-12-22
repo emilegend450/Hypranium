@@ -6,8 +6,8 @@ import pytest
 
 from hypranium import server as srv
 
-OBSERVE = {"desktop_state", "screen_shot", "screen_zoom", "ui_tree", "marks", "binds",
-           "ui_wait", "health_check"}
+OBSERVE = {"desktop_state", "screen_shot", "screen_zoom", "ui_tree", "ui_find", "marks",
+           "binds", "ui_wait", "assert_state", "health_check"}
 ACT = {"pointer_act", "key_act", "ui_act", "window_act", "workspace_act", "app_launch",
        "use_bind", "sequence"}
 
@@ -104,7 +104,7 @@ def test_readonly_marks_hint_does_not_advertise_click_ui(reloaded, monkeypatch):
     )
     monkeypatch.setattr(
         module, "_ui_read",
-        lambda w="", name="", actionable=True, handles=False: [
+        lambda w="", name="", actionable=True, handles=False, scope=None: [
             {"role": "button", "name": "Ok", "x": 5, "y": 5, "clickable": True}
         ],
     )

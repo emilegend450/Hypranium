@@ -29,7 +29,7 @@ def wired(monkeypatch):
     monkeypatch.setattr(srv.time, "sleep", lambda s_: None)
     monkeypatch.setattr(srv, "_resolve_window", lambda w="": dict(CLIENT, **{"class": s["class"]}))
 
-    def ui_read(w="", name="", actionable=True, handles=False):
+    def ui_read(w="", name="", actionable=True, handles=False, scope=None):
         out = []
         for c in (SLIDER, FIELD):
             item = dict(c)

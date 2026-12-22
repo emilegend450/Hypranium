@@ -1,0 +1,120 @@
+"""Guarded element actions: expected identity, modal scope, password refusal."""
+
+import pytest
+
+from hypranium import server as srv
+
+
+class FakeBus:
+    pass
+
+
+ELEMENT = {"role": "push button", "name": "Save", "extent": (10, 20, 80, 40),
+           "clickable": True, "svc": ":1.5", "path": "/save"}
+
+
+@pytest.fixture
+def wired(monkeypatch):
+    monkeypatch.setattr(srv.safety, "touch", lambda *a: None)
+    monkeypatch.setattr(srv.trust, "guard_seat", lambda: None)
+    monkeypatch.setattr(srv.a11y, "connect", lambda: FakeBus())
+    monkeypatch.setattr(srv.a11y, "window_frame", lambda bus, s, p, title, size: (s, p))
+    monkeypatch.setattr(srv, "_proven_frame", lambda bus, client, app: app)
+    clients = [
+        {"address": "0xw", "pid": 42, "at": [100, 200], "size": [400, 200],
+         "class": "yad", "title": "T", "workspace": {"id": 1, "name": "1"}}
+    ]
+    monkeypatch.setattr(
+        srv.hyprctl,
+        "query",
+        lambda cmd: clients if cmd == "clients" else {"address": "0xw"},
+    )
+    monkeypatch.setattr(srv.a11y, "app_for_pid", lambda *a: ("a", "/root"))
+    monkeypatch.setattr(srv.a11y, "find_elements", lambda *a, **k: ([dict(ELEMENT)], False))
+    monkeypatch.setattr(srv.a11y, "element_now", lambda bus, svc, path: {
+        "name": "Save", "role_num": 43, "role": "push button",
+        "states": frozenset({8, 24, 25, 30}), "extent": (10, 20, 80, 40)})
+    return monkeypatch
+
+
+# --- expected identity ---------------------------------------------------------
+
+
+def test_an_expected_name_that_does_not_hold_refuses(wired):
+    with pytest.raises(srv.trust.TrustError, match="expected name 'Cancel', found 'Save'"):
+        srv.click_ui(name="Save", window="0xw", expect_name="Cancel")
+
+
+def test_an_expected_role_that_does_not_hold_refuses(wired):
+    with pytest.raises(srv.trust.TrustError, match="expected role 'menu item'"):
+        srv.click_ui(name="Save", window="0xw", expect_role="menu item")
+
+
+def test_a_matching_identity_passes(wired):
+    srv._expect_control({"_svc": ":1.5", "_path": "/save"}, "Sav", "button")
+
+
+def test_a_control_the_tree_did_not_resolve_cannot_be_verified(wired):
+    with pytest.raises(srv.trust.TrustError, match="cannot verify the expected identity"):
+        srv._expect_control({"role": "push button"}, "Save", "")
+
+
+def test_an_element_that_is_gone_says_so(wired):
+    wired.setattr(srv.a11y, "element_now", lambda bus, svc, path: None)
+    with pytest.raises(srv.trust.TrustError, match="no longer answers"):
+        srv._expect_control({"_svc": ":1.5", "_path": "/save"}, "Save", "")
+
+
+# --- modal scope ---------------------------------------------------------------
+
+
+MODAL = {"svc": ":1.5", "path": "/dlg", "role": "dialog", "name": "Open"}
+
+
+def test_a_modal_dialog_refuses_an_action_outside_it(wired, monkeypatch):
+    monkeypatch.setattr(srv.a11y, "modal_dialog", lambda bus, frame: dict(MODAL))
+    monkeypatch.setattr(srv.a11y, "is_descendant",
+                        lambda bus, node, ancestor, depth=64: node[1].startswith("/dlg"))
+    with pytest.raises(srv.trust.TrustError, match="modal dialog is open in yad"):
+        srv.click_ui(name="Save", window="0xw")
+
+
+def test_a_modal_dialog_lets_its_own_controls_through(wired, monkeypatch):
+    monkeypatch.setattr(srv.a11y, "modal_dialog", lambda bus, frame: dict(MODAL))
+    monkeypatch.setattr(srv.a11y, "is_descendant",
+                        lambda bus, node, ancestor, depth=64: node[1].startswith("/dlg"))
+    wired.setattr(srv.a11y, "find_elements", lambda *a, **k: (
+        [dict(ELEMENT, path="/dlg/save")], False))
+    # the identity and modal guards pass; the action itself is refused by the
+    # next guard, not by the modal one
+    with pytest.raises(Exception) as caught:
+        srv.click_ui(name="Save", window="0xw", background=True)
+    assert "modal dialog" not in str(caught.value)
+
+
+def test_no_frame_no_scope(wired):
+    # a mark's stored reference has no frame to scope: nothing is refused
+    srv._guard_modal(None, None, {"address": "0xw"}, {})
+
+
+# --- password fields ------------------------------------------------------------
+
+
+def test_a_password_field_is_never_read_back(wired):
+    wired.setattr(srv.a11y, "connect", lambda: pytest.fail("read a password field"))
+    assert srv._after_state({"role": "password text", "_svc": "s", "_path": "/p"}) == \
+        "password field: not read back"
+
+
+def test_the_state_after_an_action_is_reported(wired):
+    wired.setattr(srv.a11y, "current_value", lambda bus, svc, path: {"checked": True})
+    assert srv._after_state({"_svc": "s", "_path": "/p"}) == "now: checked=true"
+
+
+# --- refs ------------------------------------------------------------------------
+
+
+def test_a_ref_parses_into_service_and_path():
+    assert srv._parse_ref(":1.5|/save") == (":1.5", "/save")
+    with pytest.raises(ValueError, match="malformed ref"):
+        srv._parse_ref("nonsense")
