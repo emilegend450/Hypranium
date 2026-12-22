@@ -197,3 +197,28 @@ Orchestrator recovery map. Subagent hard limit: 10 for the whole build.
   (xdg_wm_base v5), KWin virtual is the fallback; Hyprland 0.57.2 via Arch container,
   Ubuntu 26.04 package is 0.53.3. Sent to the sweep to add the experimental non-blocking
   workflow per its instructions.
+- 2026-12-22: SWEEP DONE (seat 6): merged m2-nested 5d85f4d, m3-ocr cc4ce88, m4-browser 7c25307,
+  m5-misc 1276ccf, M6 docs 3b38de9 (final HEAD). 2675 passed / 6 skipped, ruff clean, uv build
+  verified (notices in dist-info, waybar scripts, skill, server.json). Conflicts resolved by union
+  (host_runtime_dir = M2's nested-aware body; tool count corrected 24 -> 29 after two branches
+  silently agreed on a wrong pin). M6: README, TOOL_SURFACE.md, LIVE_TEST_CHECKLIST.md,
+  experimental non-blocking .github/workflows/hyprland-ci.yml + tests/ci/*. Housekeeping: the
+  ledger and research doc rode into the M5 merge commit as untracked files.
+  FINAL WHOLE-PROJECT REVIEW dispatched (seat 7).
+- 2026-12-22: FINAL REVIEW verdict CHANGES NEEDED (2 Important: browser_eval executes in dry-run;
+  browser actions abort replay with a false "newer hypranium" reason; 12 Minor: file_picker
+  dry-run ctrl+L, chromium rewrite loses ~/glob expansion, "live" instructions vs nested default,
+  README overclaim, broken troubleshooting link, Waybar README wrong reason, no test CI,
+  privileged CI on PRs, server.json env gaps, frame_diff out-of-range picks, recordings deleted
+  at teardown undocumented, PRD HYVIB_* stale). Verified working: suite/lint/build, registry
+  28/29 tools, read-only 15, trust layers, indicator, nested session, OCR/browser/record security,
+  journal, merge integrity. Fix round sent to the sweep session (reuse, seat 6).
+- 2026-12-22: Final fix round done: f5cfe49 on main (2681 passed / 6 skipped; all 14 items incl.
+  browser_eval dry-run, NOT_REPLAYED, file_picker plan, chromium expansion, nested-default
+  instructions, real CI workflow ci.yml, privileged workflow pinned + push-only, server.json envs,
+  picks clamp, recordings doc, PRD names). Closing scoped re-review dispatched to the final
+  reviewer session (reuse). Seats used: 7 of 10.
+- 2026-12-22: CLOSING RE-REVIEW of f5cfe49: CLEAN - all 14 findings FIXED with tests that would
+  fail on the old code; suite 2681 passed / 6 skipped, ruff clean. Two optional minors: dry-run
+  accepts browser_eval args the real call refuses (two-line fix, sent), "bar indicator" wording
+  (sent). After this round the build loop is done; nothing was pushed (push needs the owner).
