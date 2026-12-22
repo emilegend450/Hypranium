@@ -281,22 +281,33 @@ def _digest(text: str) -> dict[str, Any]:
     }
 
 
+# Argument keys whose value is text the agent chose, digested unless
+# HYPRANIUM_JOURNAL_TEXT keeps it: typed/copied text, and the JavaScript
+# browser_eval runs.
+_REDACTED_KEYS = ("text", "expression")
+
+
 def redact(value: Any) -> Any:
     """Replace typed and copied text with a digest, unless
     HYPRANIUM_JOURNAL_TEXT is set.
 
     Recurses through every dict and list rather than only through a
-    `sequence`'s `steps`, and digests a `text` of ANY type rather than
-    only a str. Both were holes: a nested structure or a non-string
+    `sequence`'s `steps`, and digests a text-carrying key of ANY type rather
+    than only a str. Both were holes: a nested structure or a non-string
     `text` (a JSON number, a list) reached disk verbatim while the
     caller had been promised a digest. Redaction is the one thing here
     that must fail CLOSED, so it errs toward digesting something that
     was not a secret rather than writing something that was.
+
+    `expression` is digested with `text`: it is the JavaScript browser_eval
+    runs, which can hold a credential as a typed password can, and it is
+    never replayed (NOT_REPLAYED), so the digest costs replay nothing.
     """
     if text_recorded():
         return value
     if isinstance(value, dict):
-        return {k: _digest(_as_text(v)) if k == "text" else redact(v) for k, v in value.items()}
+        return {k: _digest(_as_text(v)) if k in _REDACTED_KEYS else redact(v)
+                for k, v in value.items()}
     if isinstance(value, list):
         return [redact(v) for v in value]
     return value

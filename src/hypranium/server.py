@@ -575,9 +575,10 @@ def text_find(
         ref = shots.reference(sh.id)
         if ref is not None:
             return ocr.find(sh, ocr.ppm(*ref), text, min_confidence, exact, limit)
-        # no kept pixels (read-only mode keeps none): capture the shot's
-        # own target again, which a read-only session may do
-        if sh.window:
+        # no kept pixels (a CLI verb keeps none, and read-only mode): capture
+        # the shot's own box again. A zoom is smaller than its window, so its
+        # exact box, not the whole window, is what it showed
+        if sh.window and sh.kind in ("window", "marks"):
             window = sh.window
         else:
             x, y = (round(v) for v in sh.origin)
@@ -664,19 +665,26 @@ def region_changed(
         monitors = hyprctl.query("monitors")
         m = next((m for m in monitors if m.get("focused")), monitors[0])
         args = ["-o", str(m["name"])]
+        x, y, w, h = hyprctl.logical_rect(m)
+        # the wait is pinned to this monitor; the capture delivered on a change
+        # comes from the same box, never from whichever monitor has the focus
+        # by then (the wait can last 300 s, and the human may switch)
+        region = f"{x},{y} {w}x{h}"
         where = {"target": "monitor", "monitor": str(m["name"]),
-                 "geometry": list(hyprctl.logical_rect(m))}
+                 "geometry": [x, y, w, h]}
     safety.touch("region_changed")
     with _lock_released():  # registered as a wait: other calls run while it blocks
         result = shots.wait_changed(args, timeout=timeout, poll=poll)
     if not result["changed"]:
         trust.remember_seat()
         return {**result, **where}
-    return _deliver_capture(
-        region=region,
-        extra={**where, **{k: result[k] for k in ("changed", "waited_seconds", "polls",
-                                                 "change")}},
-    )
+    extra = {**where, **{k: result[k] for k in ("changed", "waited_seconds", "polls",
+                                               "change")}}
+    try:
+        return _deliver_capture(region=region, extra=extra)
+    except Exception as exc:  # the change is the finding: no capture failure drops it
+        return {**extra, "capture_error": str(exc),
+                "detail": "the region changed, but the capture that confirms it failed"}
 
 
 def _resolve_window(window: str) -> dict[str, Any]:

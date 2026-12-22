@@ -505,6 +505,27 @@ def test_text_find_recaptures_a_window_shot_by_its_window(monkeypatch):
     assert out["shot"] == "s2"
 
 
+def test_text_find_recaptures_a_window_zoom_by_its_exact_box(monkeypatch):
+    # a zoom of a window is smaller than the window: re-capturing the whole
+    # window would read (and page-segment) far more than the shot showed
+    sh = shots.add(kind="zoom", origin=(100, 50), size=(200, 150), scale=1.0,
+                   image=(200, 150), window="0xa1")
+    monkeypatch.setattr(srv.hyprctl, "batch_query", lambda cmds: [MONITORS, [APP]])
+    captured = {}
+
+    def fake_grab(window="", region="", scale=0.0, stable=False, lossless=False):
+        captured["window"], captured["region"] = window, region
+        meta = {"target": "region", "geometry": [100, 50, 200, 150],
+                "image": [200, 150], "format": "jpeg", "scale": 1.0}
+        meta["_shot"] = {"raw": ["-g", "x"], "views": {}, "monitor": "eDP-1"}
+        return b"\xff\xd8jpeg", meta
+
+    monkeypatch.setattr(srv, "_grab_env", fake_grab)
+    _fake_tesseract(monkeypatch)
+    srv.text_find("Send", shot=sh.id)
+    assert (captured["window"], captured["region"]) == ("", "100,50,200x150")
+
+
 def test_text_find_is_registered_under_the_prd_name():
     import asyncio
 

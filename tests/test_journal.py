@@ -172,6 +172,20 @@ def test_redacted_text_is_recognisable_to_replay():
     assert journal.redacted_text("plain text") is False
 
 
+def test_a_browser_expression_is_a_digest_too(journal_file):
+    # browser_eval runs arbitrary JS, which can hold a credential as typed
+    # text can; it is never replayed, so the digest costs nothing
+    @journal.journaled("act")
+    def browser_eval(action: str, expression: str = "") -> str:
+        return "ran"
+
+    expression = "document.querySelector('#pw').value='hunter2'"
+    browser_eval("evaluate", expression=expression)
+    recorded = entries(journal_file)[0]["args"]["expression"]
+    assert recorded["redacted"] is True and recorded["chars"] == len(expression)
+    assert "hunter2" not in json.dumps(entries(journal_file))
+
+
 # --- ordering and nesting ---------------------------------------------------
 
 

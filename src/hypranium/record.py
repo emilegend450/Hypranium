@@ -215,17 +215,27 @@ SERIES_MAX = 120  # deltas handed back in the series
 
 
 def parse_probe(d: dict[str, Any]) -> dict[str, Any]:
-    """{width, height, fps, frames, duration} from ffprobe's JSON. A
-    fragmented mp4 carries no nb_frames, so it is derived from the duration
-    (reading N/A as 0 made every tile frame 0, a sheet of identical images)."""
+    """{width, height, fps, frames, duration} from ffprobe's JSON. nb_frames is
+    exact when the container has it; a fragmented mp4 does not, so the packet
+    count (demux only, no decode) is used next: the duration estimate can
+    overshoot (a longer audio track, rounding) and name frames the clip does
+    not have (reading N/A as 0 made every tile frame 0, a sheet of identical
+    images)."""
     s = (d.get("streams") or [{}])[0]
     try:
         num, den = (int(x) for x in str(s.get("avg_frame_rate") or "0/0").split("/"))
         fps = num / den if den else 0.0
     except (ValueError, ZeroDivisionError):
         fps = 0.0
+
+    def count(key: str) -> int:
+        try:
+            return int(s.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0
+
     duration = float((d.get("format") or {}).get("duration") or 0)
-    frames = int(s.get("nb_frames") or 0) or round(duration * fps)
+    frames = count("nb_frames") or count("nb_read_packets") or round(duration * fps)
     return {"width": int(s.get("width") or 0), "height": int(s.get("height") or 0),
             "fps": fps, "frames": frames, "duration": duration}
 
@@ -326,8 +336,8 @@ def _run_checked(argv: list[str], cwd: Path | None = None) -> str:
 
 def probe(path: Path) -> dict[str, Any]:
     out = _run_checked([
-        "ffprobe", "-v", "error", "-select_streams", "v:0",
-        "-show_entries", "stream=nb_frames,width,height,avg_frame_rate",
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets",
+        "-show_entries", "stream=nb_frames,nb_read_packets,width,height,avg_frame_rate",
         "-show_entries", "format=duration", "-of", "json", str(path),
     ])
     try:

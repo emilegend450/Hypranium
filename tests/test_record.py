@@ -185,6 +185,24 @@ def test_parse_probe_reads_the_reported_frame_count():
     assert info["fps"] == pytest.approx(29.97, rel=1e-3)
 
 
+def test_parse_probe_prefers_the_packet_count_over_the_duration():
+    # a fragmented mp4 has no nb_frames; its packet count is exact (demux
+    # only) where the duration estimate can overshoot: a longer audio track,
+    # or rounding, would name frames the clip does not have
+    info = record.parse_probe({"streams": [{"width": 10, "height": 10,
+                                            "avg_frame_rate": "10/1",
+                                            "nb_read_packets": "97"}],
+                               "format": {"duration": "10.5"}})
+    assert info["frames"] == 97
+
+
+def test_parse_probe_ignores_an_unreadable_count():
+    info = record.parse_probe({"streams": [{"nb_frames": "N/A",
+                                            "nb_read_packets": "12"}],
+                               "format": {"duration": "1"}})
+    assert info["frames"] == 12
+
+
 def test_parse_probe_survives_a_garbage_rate():
     info = record.parse_probe({"streams": [{"avg_frame_rate": "N/A"}],
                                "format": {"duration": "1"}})
@@ -278,6 +296,7 @@ def test_frame_diff_builds_a_sheet_and_a_motion_summary(tmp_path, monkeypatch):
     assert out["motion"]["duplicate_frames"] == 3
     assert out["next_step"].startswith("read ")
     assert commands[0][0] == "ffprobe"
+    assert "-count_packets" in commands[0]  # an exact count where duration is only an estimate
     motion_cmd = next(argv for argv in commands if "metadata=print" in " ".join(argv))
     assert "file=motion.txt" in motion_cmd[motion_cmd.index("-vf") + 1]  # no path in it
 

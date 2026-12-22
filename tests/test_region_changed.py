@@ -121,6 +121,43 @@ def test_a_change_is_delivered_as_a_capture(monkeypatch):
     assert seen["extra"]["changed"] is True and seen["extra"]["geometry"] == [0, 0, 4, 4]
 
 
+def test_a_monitor_change_delivers_the_waited_monitor(monkeypatch):
+    # the wait is pinned to eDP-1 when it starts; if the human focuses another
+    # monitor while it blocks (up to 300 s), the capture that confirms the
+    # change must still be eDP-1's box, not the newly focused monitor's
+    from hypranium import hyprctl
+
+    edp = {"name": "eDP-1", "focused": True, "x": 0, "y": 0, "width": 1920, "height": 1080}
+    hdmi = {"name": "HDMI-A-1", "focused": True, "x": 1920, "y": 0, "width": 1280, "height": 720}
+    reads = iter([[edp], [dict(edp, focused=False), hdmi]])
+    monkeypatch.setattr(hyprctl, "query", lambda what: next(reads))
+    stub_wait(monkeypatch, {"changed": True, "waited_seconds": 0.5, "polls": 2,
+                            "change": {"changed_bytes": 9}, "best": {}, "detail": "landed"})
+    seen = {}
+    monkeypatch.setattr(srv, "_deliver_capture", lambda **kw: seen.update(kw) or ["capture"])
+    assert srv.region_changed(timeout=1, poll=0.1) == ["capture"]
+    assert seen["region"] == "0,0 1920x1080"
+    assert seen["extra"]["monitor"] == "eDP-1" and seen["extra"]["geometry"] == [0, 0, 1920, 1080]
+
+
+def test_a_failed_capture_keeps_the_change_evidence(monkeypatch):
+    # the wait may have run for minutes to see the change: an error from the
+    # confirming capture must not throw that away
+    stub_wait(monkeypatch, {"changed": True, "waited_seconds": 0.5, "polls": 2,
+                            "change": {"changed_bytes": 9}, "best": {"changed_bytes": 9},
+                            "detail": "landed"})
+
+    def boom(**kwargs):
+        raise RuntimeError("grim failed")
+
+    monkeypatch.setattr(srv, "_deliver_capture", boom)
+    out = srv.region_changed(region="0,0 4x4", timeout=1, poll=0.1)
+    assert out["changed"] is True and out["change"] == {"changed_bytes": 9}
+    assert out["geometry"] == [0, 0, 4, 4]
+    assert "grim failed" in out["capture_error"]
+    assert "capture" in out["detail"] and "failed" in out["detail"]
+
+
 def test_it_waits_off_the_tool_lock(monkeypatch):
     import contextlib
 
