@@ -4603,6 +4603,7 @@ def browser_act(
                 before = _seat_now()
                 client.activate(tab)
                 trust.remember_seat()  # our own activation moved the seat on purpose
+                time.sleep(_SEAT_SETTLE)  # the compositor applies the focus a beat later
                 after = _seat_now()
                 what = "brought " + label + " forward and focused its window"
                 if before is not None and after is not None and after[:2] != before[:2]:

@@ -585,12 +585,20 @@ def test_browser_eval_refuses_acting_under_confinement(monkeypatch):
 def test_activate_reports_the_focus_it_took(fake_browser, monkeypatch):
     from hypranium import server as srv
 
-    reads = iter([("0xold", 1, None), ("0xbrowser", 1, None)])
-    monkeypatch.setattr(srv, "_seat_now", lambda: next(reads))
+    order = []
+
+    def read():
+        order.append("read")
+        return [("0xold", 1, None), ("0xbrowser", 1, None)][order.count("read") - 1]
+
+    monkeypatch.setattr(srv, "_seat_now", read)
+    monkeypatch.setattr(srv.time, "sleep", lambda s: order.append("settle"))
     monkeypatch.setattr(srv.trust, "remember_seat", lambda: None)
     out = srv.browser_act("activate", tab=7)
     assert "the human's focus moved to 0xbrowser on workspace 1" in out
     assert "WARNING" not in out
+    # the change is read only after it has had time to be applied
+    assert order == ["read", "settle", "read"]
 
 
 def test_activate_says_nothing_extra_when_the_focus_stayed(fake_browser, monkeypatch):
