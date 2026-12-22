@@ -48,6 +48,16 @@
           "placeholder": "launched"
         },
         {
+          "name": "HYPRANIUM_BACKGROUND",
+          "description": "Set to 1 to guarantee background mode: every action runs on the agent's own workspaces and nothing may take the human's foreground. 0 turns it off; unset is automatic (an action on the human's window runs in the foreground, any other window runs in the background).",
+          "default": "auto"
+        },
+        {
+          "name": "HYPRANIUM_AGENT_WORKSPACES",
+          "description": "The workspaces the agent may use for its own apps, in order: '99-90' (the default), a comma list like '99,98,50', or name:x for a named workspace. A malformed value refuses every action under background mode until it is fixed.",
+          "default": "99-90"
+        },
+        {
           "name": "HYPRANIUM_AUTH_GUARD",
           "description": "Refuse to click or type into system authentication dialogs (polkit, keyring prompts). On by default; 'strict' also refuses password fields in ordinary windows; 0 disables it.",
           "default": "1",

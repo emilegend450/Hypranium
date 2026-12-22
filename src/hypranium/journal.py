@@ -632,8 +632,10 @@ REPLAYABLE = (
 # `screen_record` starts or stops a process a replay cannot pair back up
 # (and the recording would outlive it), and `file_picker` presses buttons
 # in whatever chooser happens to be open now, which need not be the one
-# the record saw.
-NOT_REPLAYED = ("sequence", "desktop_resize", "screen_record", "file_picker")
+# the record saw. `browser_act`/`browser_eval` act on a live page: tab ids
+# and snapshots do not survive, so a replayed click could land elsewhere.
+NOT_REPLAYED = ("sequence", "desktop_resize", "screen_record", "file_picker",
+                "browser_act", "browser_eval")
 
 
 def replayable(entry: dict[str, Any]) -> bool:

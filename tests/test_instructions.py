@@ -63,7 +63,9 @@ def test_shared_messages_name_the_tool_of_the_surface(monkeypatch):
 
 def test_instructions_open_with_what_an_agent_searches_for(reload_with):
     text = reload_with({})._instructions
-    assert text.startswith("hypranium: computer use on the live Hyprland desktop.")
+    assert text.startswith("hypranium: computer use on a Hyprland desktop")
+    # nested is the default: the model must not assume the human's desktop
+    assert "nested by default" in text and "HYPRANIUM_SESSION=live" in text
 
 
 def test_the_rules_that_used_to_fall_off_the_end_arrive(reload_with):

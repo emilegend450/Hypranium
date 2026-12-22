@@ -121,6 +121,17 @@ def test_a_dry_run_sends_nothing(chooser, monkeypatch):
     assert chooser["set"] == [] and chooser["shortcuts"] == [] and chooser["actions"] == []
 
 
+def test_a_dry_run_with_a_hidden_field_plans_the_ctrl_l(chooser, monkeypatch):
+    # the field only shows after ctrl+L, so the rehearsal must plan that
+    # key press - never send it (the real send would hit the dry-run barrier)
+    monkeypatch.setenv("HYPRANIUM_DRYRUN", "1")
+    chooser["showing"] = []
+    out = srv.file_picker(PATH, must_exist=False)
+    assert out["dry_run"] is True
+    assert "ctrl+L" in out["detail"] and "press Return" in out["detail"]
+    assert chooser["shortcuts"] == [] and chooser["set"] == []
+
+
 def test_paths_are_validated(chooser, tmp_path):
     with pytest.raises(ValueError, match="absolute"):
         srv.file_picker("report.pdf", must_exist=False)

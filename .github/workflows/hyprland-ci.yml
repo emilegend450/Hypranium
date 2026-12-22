@@ -4,7 +4,14 @@
 # for Hypranium itself. It never blocks a merge (continue-on-error) and may
 # flake while that stays true.
 name: hyprland-integration
-on: [push, pull_request]
+# push only, on purpose: the job runs PR-controlled code in a privileged
+# container, so a pull_request trigger would hand it to any PR.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   hyprland:

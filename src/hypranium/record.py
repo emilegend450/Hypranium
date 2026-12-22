@@ -42,7 +42,9 @@ class RecordError(RuntimeError):
 
 
 def recordings_dir() -> Path:
-    """Where recordings go by default: the runtime dir, like captures."""
+    """Where recordings go by default: the runtime dir, like captures. A
+    nested session removes its runtime dir at shutdown, so pass an explicit
+    path to keep a recording."""
     return Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "hypranium" / "recordings"
 
 
@@ -231,9 +233,11 @@ def parse_probe(d: dict[str, Any]) -> dict[str, Any]:
 def picks(frames: int, count: int, lo: int = 0, hi: int | None = None) -> list[int]:
     """`count` frame numbers evenly spaced across [lo, hi], first and last
     included, without repeats (a short clip has fewer distinct frames than
-    tiles)."""
-    hi = max(frames - 1, 0) if hi is None else hi
-    lo, hi = max(lo, 0), max(hi, max(lo, 0))
+    tiles). Clamped to the frames that exist: a range past the end cannot
+    name a frame the clip does not have."""
+    last = max(frames - 1, 0)
+    hi = last if hi is None else min(max(hi, 0), last)
+    lo = min(max(lo, 0), hi)
     span = hi - lo
     nums = [lo + round(i * span / max(count - 1, 1)) for i in range(count)]
     return list(dict.fromkeys(nums))

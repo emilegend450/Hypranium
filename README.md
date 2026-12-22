@@ -40,7 +40,8 @@ M2 nested agent-owned desktop (`session.py`, `desktop_resize`,
 `ui_find`), M4 browser bridge and CDP (`browser_act`, `browser_eval`), M5
 recording and misc tools (`screen_record`, `frame_diff`, `file_picker`,
 `region_changed`, `window_layout`). What has not happened yet is the switch
-to a real Hyprland session, so tests run against fakes and a nested desktop;
+to a real Hyprland session, so tests run against fakes, with the nested
+desktop as the next test path;
 [docs/LIVE_TEST_CHECKLIST.md](docs/LIVE_TEST_CHECKLIST.md) lists what to
 verify afterwards and [docs/TOOL_SURFACE.md](docs/TOOL_SURFACE.md) maps the
 registered tools to the PRD's table. The plan lives in [docs/PRD.md](docs/PRD.md).
@@ -80,6 +81,26 @@ attaches to the desktop you are looking at instead.
 `waybar/hypranium-beacon.sh` a click-to-kill switch; `waybar/README.md` has
 the module config and styles. Nested sessions write no indicator - the
 human is not looking at them.
+
+## Troubleshooting
+
+Run `hypranium doctor` first: it checks the session, event socket, pointer,
+grim, wtype and the optional pieces, and names what is missing.
+
+- **The nested desktop does not start**: it needs Hyprland installed (the
+  nested compositor is Hyprland itself). On a machine without it, or to
+  drive the desktop you are looking at, set `HYPRANIUM_SESSION=live`.
+- **`ui`, `marks` or `click_ui` find no controls**: they need an AT-SPI bus
+  and the app's accessibility tree. `hypranium a11y` reads the session
+  switch; Chromium apps need `--force-renderer-accessibility` (what
+  `app_launch` adds) and a restart.
+- **`text_find` says OCR is unavailable**: install `tesseract-ocr`.
+- **The Waybar indicator stays hidden**: only live mode writes
+  `state.json`; check `HYPRANIUM_SESSION=live` and that the module script
+  is executable and has `jq` (see `waybar/README.md`).
+- **A tool refused**: the message says why and what to do instead
+  (confinement, read-only, background mode, or a missing window); follow
+  it rather than retrying unchanged.
 
 ## Sessions
 

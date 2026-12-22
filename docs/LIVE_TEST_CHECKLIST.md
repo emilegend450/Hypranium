@@ -155,15 +155,17 @@ their page content reaches `ui` too. [live]
 MCP tool `screen_record` (no CLI verb), then the `frame_diff` verb:
 
 ```sh
-# from an MCP client: screen_record action=start
+# from an MCP client: screen_record action=start path=/tmp/demo.mp4
 # ... do something on screen ...
 # from an MCP client: screen_record action=stop  -> path, size, seconds
-hypranium frame_diff /path/to/recording.mp4
+hypranium frame_diff /tmp/demo.mp4
 ```
 
 Expected: start refuses (with what to install) without `wf-recorder`; stop
 returns the finalised mp4; `frame_diff` writes a contact sheet and prints the
-motion trace. One recording at a time. [live]
+motion trace. One recording at a time. Pass an explicit `path`: the default
+lands in the session's runtime dir, which a nested session deletes at
+shutdown. [live]
 
 ## 8. File chooser
 

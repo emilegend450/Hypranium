@@ -197,6 +197,14 @@ def test_picks_spans_the_clip_without_repeats():
     assert record.picks(100, 4, 10, 20) == [10, 13, 17, 20]
 
 
+def test_picks_never_names_a_frame_past_the_end():
+    # a --to-frame past the clip, and a --from-frame past it: the sheet only
+    # holds frames that exist, and the range stays lo <= hi
+    assert record.picks(100, 12, 0, 200) == record.picks(100, 12)
+    assert record.picks(100, 12, 120) == [99]
+    assert all(0 <= n <= 99 for n in record.picks(100, 50, 90, 300))
+
+
 def test_sheet_filter_selects_and_tiles():
     vf = record.sheet_filter([0, 50], 2, 1)
     assert "select=eq(n\\,0)+eq(n\\,50)" in vf

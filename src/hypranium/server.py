@@ -109,15 +109,15 @@ RecordAction = Literal["start", "stop"]
 RecordTarget = Literal["screen", "region", "window"]
 
 INSTRUCTIONS = """\
-hypranium: computer use on the live Hyprland desktop. See windows,
-workspaces and screenshots, click app controls by name, type, launch
-apps and run the owner's keybinds.
+hypranium: computer use on a Hyprland desktop (nested by default: private
+and throwaway, no bar indicator; HYPRANIUM_SESSION=live for the human's).
+See the desktop, click controls by name, type, launch apps, run keybinds.
 
 Start with `desktop_state` (windows, workspaces, layers) and do window or
 workspace work with `window_act`/`workspace_act` and `app_launch`: IPC, exact.
 Launchers, bars, popups and on-screen keyboards are layers, not
 windows; a listed layer may be dormant, so `screen_shot` when visibility
-matters. To click a control in an app, call `ui_act` first: it finds
+matters. To click a control, call `ui_act` first: it finds
 it in the accessibility tree and clicks it in one call; value= or text=
 sets a slider, spin button or whole text field. `ui_tree` lists controls
 with their current values (in a browser, the page only); `marks` shows
@@ -134,13 +134,12 @@ action counts. `sequence` checks all steps, runs them in one call,
 stops on a structural desktop change and says how far delivery got. It
 misses a bare focus change, so give keyboard steps window=.
 
-Coordinates: global logical pixels; for a point read off an image,
-pass shot= and image pixels to `pointer_act` or `screen_zoom`.
+Coordinates: global logical pixels; for a point read off an image, pass
+shot= and image pixels to `pointer_act` or `screen_zoom`.
 
 A refusal says why and what to do instead: follow it, do not retry
-unchanged. The human shares the cursor and keyboard: finish
-what you start, and pass key_act(window=...) so keys never land in the
-wrong window."""
+unchanged. Finish what you start, and pass key_act(window=...) so keys
+never land in the wrong window."""
 
 BACKGROUND_AUTO = """
 Background mode is automatic. An action on the window the human is in
@@ -192,7 +191,7 @@ def _background_instructions() -> str:
     return text.format(workspaces=workspaces)
 
 READONLY_INSTRUCTIONS = """\
-hypranium is attached to a live Hyprland desktop in READ-ONLY MODE: the
+hypranium is attached to a Hyprland desktop in READ-ONLY MODE: the
 user enabled observation only, so the tools listed here are the whole
 surface. hypranium cannot move the cursor, type, press keys, run
 programs, or rearrange anything in this mode; the human at the desk
@@ -601,11 +600,12 @@ def screen_record(
     """Record the screen with wf-recorder. action='start' begins one:
     `target` is screen (the focused monitor), region (`region` "x,y,WxH") or
     window (a window's rect at start, by address; it follows the rect, not
-    the window). `path` is the file, default under the runtime dir. action=
-    'stop' finishes it, finalising the mp4, and returns the path, size and
-    seconds. One recording at a time; it is stopped at shutdown. Without
-    wf-recorder it refuses with what to install. Read the result with
-    frame_diff."""
+    the window). `path` is the file, default under the runtime dir (which a
+    nested session removes at shutdown: pass an explicit path to keep it).
+    action='stop' finishes it, finalising the mp4, and returns the path,
+    size and seconds. One recording at a time; it is stopped at shutdown.
+    Without wf-recorder it refuses with what to install. Read the result
+    with frame_diff."""
     if action == "start":
         safety.touch("screen_record:start")
         return record.start(path=path, target=target, region=region, window=window)
@@ -3137,6 +3137,11 @@ def file_picker(
         if client.get("xwayland"):
             raise trust.TrustError(_xwayland_keys(cls) + ", so ctrl+L could land in the "
                                    "human's window")
+        if journal.dry_run():
+            return {"dry_run": True, "path": path, "window": addr,
+                    "detail": f"would press ctrl+L in {cls} to show its location field, "
+                              f"then set it to {len(path)} characters, press Return and "
+                              "confirm it"}
         kmap = keymap.for_layout(*layout)
         chords = _layout_chords("key", "", "ctrl+l", kmap, layout, bg.refuse)
         with _dialog_scope(client):
@@ -5020,7 +5025,7 @@ def browser_eval(
     url: str = "",
     seconds: float = 0,
     timeout: float = 0,
-) -> list[Any] | dict[str, Any]:
+) -> list[Any] | dict[str, Any] | str:
     """Read and steer a Chrome page through its DevTools port (CDP), for a
     browser started with `--remote-debugging-port=PORT` and its own
     `--user-data-dir` (Chrome ignores the port when it joins a running
@@ -5054,6 +5059,11 @@ def browser_eval(
             bg.refuse("evaluating or navigating in the human's browser can change what "
                       "they see, and background mode is GUARANTEED",
                       "targets, console and screenshot still read the page")
+    if journal.dry_run():
+        what = {"evaluate": f"run {len(expression)} characters of JavaScript in the page",
+                "navigate": f"navigate the page to {url}"}.get(action)
+        if what:
+            return f"{_DRY} {what}"
     out = cdp.run(action, port, host=host, target=target, expression=expression,
                   url=url, seconds=seconds, timeout=timeout)
     if action != "screenshot":

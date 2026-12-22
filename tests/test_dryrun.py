@@ -51,6 +51,7 @@ def dry(monkeypatch):
     for name in ("move", "click", "drag", "scroll", "type_text", "key_combo"):
         monkeypatch.setattr(hinput, name, lambda *a, _n=name, **k: effects.append((_n, a, k)))
     monkeypatch.setattr(clip, "write", lambda t: effects.append(("clipboard", t)))
+    monkeypatch.setattr(srv.cdp, "run", lambda *a, **k: effects.append(("cdp", a, k)))
     return effects
 
 
@@ -155,6 +156,30 @@ def test_use_bind(dry, monkeypatch):
         hyprctl, "find_bind", lambda combo: {"combo": "SUPER+F", "action": "exec", "arg": "wofi"}
     )
     assert "would run SUPER+F: exec wofi" in plan(srv.use_bind("SUPER+F"))
+    assert dry == []
+
+
+def test_browser_act(dry):
+    assert plan(srv.browser_act("open", url="https://example.com")) == (
+        "DRY RUN, nothing was delivered: would open https://example.com in a new tab")
+    assert dry == []
+
+
+def test_browser_eval_does_not_run_the_expression(dry):
+    # evaluate is arbitrary code with real effects: the rehearsal must not
+    # reach the CDP client at all
+    assert plan(srv.browser_eval("evaluate", port=9222, expression="1+1")) == (
+        "DRY RUN, nothing was delivered: would run 3 characters of JavaScript in the page")
+    assert dry == []
+
+
+def test_screen_record(dry, monkeypatch):
+    monkeypatch.setattr(srv.record.shutil, "which", lambda exe: f"/usr/bin/{exe}")
+    monkeypatch.setattr(srv.record.subprocess, "Popen",
+                        lambda *a, **k: dry.append(("popen", a)))
+    out = srv.screen_record("start", path="/tmp/demo.mp4")
+    assert out["dry_run"] is True and out["recording"] is False
+    assert "would record monitor DP-1 to /tmp/demo.mp4" in out["detail"]
     assert dry == []
 
 

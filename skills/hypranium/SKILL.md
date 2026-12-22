@@ -1,7 +1,7 @@
 ---
 name: hypranium
 description: >
-  Sees and drives the live Hyprland (Wayland) desktop through the hypranium CLI:
+  Sees and drives a Hyprland (Wayland) desktop through the hypranium CLI:
   lists windows and workspaces, focuses, moves, closes and launches apps over
   IPC, takes screenshots and zooms, reads GTK/Qt controls by name from the
   accessibility tree and clicks them, types text, presses shortcuts, runs the
@@ -29,6 +29,12 @@ before guessing. Observation verbs print one plain line per fact; acting verbs p
 one result line and exit 0 only when the action was delivered. The same
 tools exist as an MCP server (`claude mcp add -s user hypranium -- uvx
 hypranium`); this CLI is for agents that run shell commands.
+
+By default hypranium works on its own private nested Hyprland desktop
+(`HYPRANIUM_SESSION=nested`): a throwaway desktop where the apps it opens
+vanish when the session stops and no bar indicator appears, because the human
+is not looking at it. `HYPRANIUM_SESSION=live` attaches to the human's own
+desktop instead; the indicator belongs to that mode.
 
 ## Before anything
 

@@ -60,6 +60,8 @@ For a keyboard-only kill switch, add to `hyprland.conf`:
 bind = SUPER SHIFT, BackSpace, exec, hypranium stop
 ```
 
-`hypranium stop` is safe mid-action: button press/release pairs are sent
-within a single tool call, so the agent can never die holding a mouse button
+`hypranium stop` is safe mid-action: the server's SIGTERM path runs its
+registered cleanups, which release anything still held (a drag's button, a
+`pointer down` waiting for its `up`, modifiers held through a click - see
+`input.release_held`), so the agent can never die holding a mouse button
 down. `pkill -f hypranium` works too, through the same SIGTERM cleanup.

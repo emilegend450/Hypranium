@@ -82,7 +82,7 @@ Non-goals: GNOME support, X11, portal dependency, captcha solving, credential ha
 
 Decisions: **share HOME, private bus**; hidden by default, watchable with a flag.
 
-- Mode flag: `HYVIB_SESSION=nested | live` (nested default for agent work; live when explicitly attached to the human's desktop).
+- Mode flag: `HYPRANIUM_SESSION=nested | nested-window | live` (nested default for agent work; live when explicitly attached to the human's desktop).
 - Nested session gets: private `XDG_RUNTIME_DIR`, private session `dbus-daemon`, private AT-SPI bus, its own nested Hyprland, and a virtual output. HOME is shared so the agent can open your real documents.
 - Launch modes, following wayland_computer_use_mcp's blackbox model:
   - `nested` (default): headless virtual output, invisible.
@@ -133,7 +133,7 @@ Keep hypruse's CLI verbs and their exit-code contract.
 
 ## 9. Safety model
 
-- Keep all hypruse trust layers: `HYPRUSE_*` equivalents (`HYVIB_READONLY`, `CONFINE`, `AUTH_GUARD`, `STRICT`, `MARK`, `JOURNAL`, `DRYRUN`), beacon + kill switch, seat guard.
+- Keep all hypruse trust layers: `HYPRANIUM_*` names (`READONLY`, `CONFINE`, `AUTH_GUARD`, `STRICT`, `MARK`, `JOURNAL`, `DRYRUN`), with the old `HYPRUSE_*` names accepted as a fallback, beacon + kill switch, seat guard.
 - Keep deskwright's guarded-action semantics (§5.2).
 - Background guarantee: agent work happens on agent workspaces or the nested desktop; the human's focus/cursor/workspace are asserted unchanged before and after.
 - Panic stop stays a single keybind.

@@ -1,4 +1,4 @@
 interface:
   display_name: "hypranium"
-  short_description: "See and drive the live Hyprland desktop"
+  short_description: "See and drive a Hyprland desktop"
   default_prompt: "Use $hypranium to look at the Hyprland desktop and operate it: read hypranium desktop first, act by window address, click controls by name before estimating pixels, and verify every action before reporting it done."

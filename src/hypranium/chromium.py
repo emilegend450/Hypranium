@@ -18,6 +18,7 @@ Khallouki.
 
 from __future__ import annotations
 
+import glob
 import os
 import re
 import shlex
@@ -128,5 +129,13 @@ def with_accessibility(command: str) -> str | None:
     out = ["env", *head]
     if A11Y_ENV not in head:
         out.append(A11Y_ENV)
-    out += [argv[i], A11Y_SWITCH, *argv[i + 1:]]
+    tail = [argv[i], *argv[i + 1:]]
+    # expand what the shell would have expanded before re-quoting: ~ and
+    # globs are safe (the _SHELL check above kept $, ; and friends out), and
+    # quoting them as literals would change what the app opens
+    expanded: list[str] = []
+    for token in tail:
+        name = os.path.expanduser(token)
+        expanded.extend(glob.glob(name) or [name])
+    out += [expanded[0], A11Y_SWITCH, *expanded[1:]]
     return shlex.join(out)

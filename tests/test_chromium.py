@@ -81,6 +81,20 @@ def test_a_command_that_already_has_the_switch_is_left_alone(chrome_tree, monkey
 def test_shell_syntax_is_never_rewritten(chrome_tree, monkeypatch):
     _which(monkeypatch, chrome_tree)
     assert chromium.with_accessibility("fakeapp | tee log") is None
+    assert chromium.with_accessibility("fakeapp $HOME") is None
+
+
+def test_tilde_and_globs_expand_like_the_shells(chrome_tree, monkeypatch, tmp_path):
+    # the rewritten command goes to Hyprland's exec, which runs a shell:
+    # quoting `~/notes.md` or `*.py` as literals changes what the app opens
+    _which(monkeypatch, chrome_tree)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "notes.md").write_text("")
+    (tmp_path / "only.py").write_text("")
+    assert chromium.with_accessibility("fakeapp ~/notes.md *.py") == (
+        "env ACCESSIBILITY_ENABLED=1 fakeapp --force-renderer-accessibility "
+        f"{tmp_path}/notes.md only.py")
 
 
 def test_launch_keeps_the_rule_block_first_and_turns_the_tree_on(chrome_tree, monkeypatch):

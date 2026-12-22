@@ -206,21 +206,30 @@ def test_execute_refuses_a_tool_this_version_does_not_have(tmp_path, live, calls
 
 def test_a_recorded_recording_or_chooser_fill_is_skipped_with_a_note(tmp_path, live, calls,
                                                                     capsys):
-    # a recording cannot be paired back up by a replay, and a chooser fill
-    # may press different buttons now: skipped with a note, never an abort
+    # a recording cannot be paired back up by a replay, a chooser fill
+    # may press different buttons now, and browser actions act on a page
+    # whose tab ids and snapshots do not survive: skipped with a note,
+    # never an abort
     entries = [
         {"v": 1, "seq": 1, "ts": "2026-08-02T09:00:00.000Z", "kind": "act",
          "tool": "screen_record", "args": {"action": "start"}, "outcome": "ok", "ms": 5},
         {"v": 1, "seq": 2, "ts": "2026-08-02T09:00:01.000Z", "kind": "act",
          "tool": "file_picker", "args": {"path": "/tmp/x"}, "outcome": "ok", "ms": 5},
         {"v": 1, "seq": 3, "ts": "2026-08-02T09:00:02.000Z", "kind": "act",
+         "tool": "browser_act", "args": {"action": "click", "element": "e1"},
+         "outcome": "ok", "ms": 5},
+        {"v": 1, "seq": 4, "ts": "2026-08-02T09:00:03.000Z", "kind": "act",
+         "tool": "browser_eval", "args": {"action": "evaluate", "port": 9222},
+         "outcome": "ok", "ms": 5},
+        {"v": 1, "seq": 5, "ts": "2026-08-02T09:00:04.000Z", "kind": "act",
          "tool": "keyboard", "args": {"action": "key", "keys": "enter"},
          "outcome": "ok", "ms": 5},
     ]
     path = tmp_path / "rec.ndjson"
     path.write_text("".join(json.dumps(e) + "\n" for e in entries))
     assert cli.replay([str(path), "--execute", "--yes"]) == 0
-    assert "never replayed (file_picker, screen_record)" in capsys.readouterr().out
+    assert "never replayed (browser_act, browser_eval, file_picker, screen_record)" in (
+        capsys.readouterr().out)
     assert [name for name, _ in calls] == ["keyboard"]
 
 

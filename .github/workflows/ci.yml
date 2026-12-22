@@ -1,0 +1,16 @@
+# The offline test suite and the linter. Every test here runs without a
+# Hyprland session (fakes and fixtures); the compositor smoke is the separate,
+# experimental hyprland-integration workflow.
+name: ci
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - run: uv run pytest -q
+      - run: uv run ruff check src tests
