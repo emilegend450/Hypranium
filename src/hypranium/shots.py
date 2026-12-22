@@ -401,6 +401,87 @@ def stale_points(
             and box_changed(before, later, w, h, b, sh.scale)]
 
 
+# --- waiting for a region to change ----------------------------------------------
+#
+# region_changed's primitives: compare two raw captures of one region and
+# poll until they differ. Injected grab/sleep/clock so a unit test needs no
+# compositor and no seconds.
+
+
+def frame_delta(a: bytes, b: bytes, width: int, height: int,
+                limit: int = 4000) -> dict[str, Any]:
+    """How two raw RGB frames of one region differ: the channel bytes that
+    changed (counted up to `limit`, then the scan stops), the rows they
+    span, and the strongest single-channel difference seen. Equal rows cost
+    one bytes comparison, so an unchanged frame is C-speed and a changed
+    one stops early instead of decoding a whole monitor in Python."""
+    if len(a) != len(b) or len(a) != width * height * 3:
+        raise ValueError("two frames of one region are the same size")
+    stride = width * 3
+    changed, first, last, strongest = 0, None, None, 0
+    for y in range(height):
+        row_a = a[y * stride:(y + 1) * stride]
+        row_b = b[y * stride:(y + 1) * stride]
+        if row_a == row_b:
+            continue
+        if first is None:
+            first = y
+        last = y
+        for x, yb in zip(row_a, row_b, strict=True):
+            if x != yb:
+                changed += 1
+                strongest = max(strongest, abs(x - yb))
+        if changed >= limit:
+            break
+    return {"changed_bytes": changed, "at_least": changed >= limit,
+            "rows": [first, last] if first is not None else [], "max_delta": strongest}
+
+
+def wait_changed(
+    args: list[str],
+    timeout: float = 10.0,
+    poll: float = 0.3,
+    grab: Callable[[list[str]], tuple[int, int, bytes]] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
+    """Wait until a region's pixels changed, comparing grim captures of the
+    region (`args`, grim's own arguments) with the frame before. A change
+    must hold across two polls: a blinking caret changes one frame and is
+    back the next, a message that arrived stays. Never raises on a timeout:
+    returns what changed, or the largest change seen before it.
+
+    {changed, waited_seconds, polls, change (the landed delta), best (the
+    strongest delta seen), detail}"""
+    grab = grab or capture.capture_raw
+    w, h, before = grab(args)
+    started = clock()
+    polls, best = 0, {"changed_bytes": 0}
+    while clock() - started < timeout:
+        sleep(poll)
+        polls += 1
+        w2, h2, now = grab(args)
+        if (w2, h2) != (w, h):
+            return {"changed": True, "waited_seconds": round(clock() - started, 2),
+                    "polls": polls, "change": {"resized": [w2, h2]}, "best": best,
+                    "detail": "the region changed size under the wait (a monitor changed?)"}
+        delta = frame_delta(before, now, w, h)
+        if delta["changed_bytes"] > best["changed_bytes"]:
+            best = delta
+        if not delta["changed_bytes"]:
+            continue
+        sleep(poll)
+        polls += 1
+        w3, h3, again = grab(args)
+        if (w3, h3) == (w, h) and frame_delta(before, again, w, h)["changed_bytes"]:
+            return {"changed": True, "waited_seconds": round(clock() - started, 2),
+                    "polls": polls, "change": delta, "best": best,
+                    "detail": "the region changed and stayed changed"}
+    return {"changed": False, "waited_seconds": round(clock() - started, 2), "polls": polls,
+            "change": None, "best": best,
+            "detail": "nothing stayed changed before the timeout; waiting altered nothing"}
+
+
 # --- the CLI's copy -----------------------------------------------------------------
 
 

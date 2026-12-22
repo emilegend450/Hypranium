@@ -29,3 +29,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## deskwright
+
+`src/hypranium/record.py` ports the frame analysis of
+[tristanmuzzu/deskwright](https://github.com/tristanmuzzu/deskwright)
+(`deskwright/frames.py`), Copyright the deskwright authors, licensed under
+the Apache License, Version 2.0
+(http://www.apache.org/licenses/LICENSE-2.0). The file keeps its attribution
+header; the surrounding hypranium code is its own.

@@ -1230,3 +1230,86 @@ def find_bind(combo: str) -> dict[str, Any] | None:
         if _norm_combo(b["combo"]) == target:
             return b
     return None
+
+
+# --- window layout -------------------------------------------------------------
+
+
+def window_rect(c: dict[str, Any]) -> tuple[int, int, int, int]:
+    """A client's rect in global logical coordinates: hyprctl's `at` and
+    `size` (the space everything else here uses)."""
+    x, y = c.get("at") or (0, 0)
+    w, h = c.get("size") or (0, 0)
+    return int(x), int(y), int(w), int(h)
+
+
+def overlap(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> int:
+    """The area two rects share, 0 when they only touch or miss."""
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    w = min(ax + aw, bx + bw) - max(ax, bx)
+    h = min(ay + ah, by + bh) - max(ay, by)
+    return w * h if w > 0 and h > 0 else 0
+
+
+def layout_from(clients: list[dict[str, Any]],
+                monitors: list[dict[str, Any]]) -> dict[str, Any]:
+    """Pure assembly of the window layout report (window_layout):
+    every mapped window with its rect, monitor and workspace; the pairs
+    sharing pixels on one workspace; the windows outside every monitor."""
+    mons = [
+        {
+            "name": str(m.get("name", "")),
+            "geometry": list(logical_rect(m)),
+            "scale": m.get("scale", 1.0),
+            "active_workspace": workspace_ref(m.get("activeWorkspace")),
+        }
+        for m in monitors
+    ]
+    rects = [(m["name"], tuple(m["geometry"])) for m in mons]
+
+    def monitor_of(rect: tuple[int, int, int, int]) -> str:
+        cx, cy = rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
+        return next((name for name, mr in rects if contains(mr, cx, cy)), "")
+
+    windows: list[dict[str, Any]] = []
+    for c in clients:
+        if not c.get("mapped", True):
+            continue
+        rect = window_rect(c)
+        windows.append({
+            "address": c.get("address", ""),
+            "class": c.get("class", ""),
+            "title": c.get("title", ""),
+            "workspace": workspace_ref(c.get("workspace")),
+            "at": [rect[0], rect[1]],
+            "size": [rect[2], rect[3]],
+            "floating": bool(c.get("floating")),
+            "fullscreen": bool(c.get("fullscreen")),
+            "monitor": monitor_of(rect),
+            "off_screen": bool(rects) and not any(overlap(rect, mr) for _n, mr in rects),
+        })
+    shared = []
+    for i, a in enumerate(windows):
+        ra = (a["at"][0], a["at"][1], a["size"][0], a["size"][1])
+        for b in windows[i + 1:]:
+            # a fullscreen window covers its workspace by design, not by a
+            # layout mistake
+            if a["workspace"] != b["workspace"] or a["fullscreen"] or b["fullscreen"]:
+                continue
+            area = overlap(ra, (b["at"][0], b["at"][1], b["size"][0], b["size"][1]))
+            if area:
+                shared.append({"windows": [a["address"], b["address"]],
+                               "workspace": a["workspace"], "area": area})
+    return {
+        "monitors": mons,
+        "windows": windows,
+        "overlapping": shared,
+        "off_screen": [w["address"] for w in windows if w["off_screen"]],
+    }
+
+
+def layout() -> dict[str, Any]:
+    """The window layout report, in one request for both queries."""
+    clients, monitors = batch_query(["clients", "monitors"])
+    return layout_from(clients, monitors)

@@ -1717,3 +1717,38 @@ def test_the_scroll_bars_are_the_showing_vertical_ones_with_a_value():
     bus.prop = prop
     assert a11y.scroll_bars(bus, *F) == [{"svc": "app", "path": "/v", "extent": (780, 40, 12, 512),
                                           "value": 100.0, "min": 0.0, "max": 900.0}]
+
+
+# --- the chooser's confirm button -----------------------------------------------
+
+
+def _chooser_nodes(open_states, extra_button=None):
+    nodes = {
+        ("svc", "/frame"): {"role": 19, "name": "Open File",
+                            "children": [("svc", "/open"), ("svc", "/cancel")]},
+        ("svc", "/open"): {"role": 43, "name": "Open", "states": open_states,
+                           "children": []},
+        ("svc", "/cancel"): {"role": 43, "name": "Cancel", "states": {24, 25},
+                             "children": []},
+    }
+    if extra_button:
+        nodes[("svc", "/frame")]["children"].append(("svc", "/second"))
+        nodes[("svc", "/second")] = {"role": 43, "name": extra_button,
+                                    "states": {24, 25}, "children": []}
+    return nodes
+
+
+def test_the_one_showing_confirm_button_is_found():
+    bus = FakeBus(_chooser_nodes({24, 25}))
+    assert a11y.confirm_button(bus, ("svc", "/frame")) == ("svc", "/open", "Open")
+
+
+def test_a_hidden_or_disabled_confirm_button_is_not_pressed():
+    for states in ({25}, {24}):
+        bus = FakeBus(_chooser_nodes(states))
+        assert a11y.confirm_button(bus, ("svc", "/frame")) is None
+
+
+def test_two_confirm_like_buttons_are_ambiguous():
+    bus = FakeBus(_chooser_nodes({24, 25}, extra_button="Save"))
+    assert a11y.confirm_button(bus, ("svc", "/frame")) is None
