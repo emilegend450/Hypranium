@@ -314,3 +314,49 @@ def test_a_workspace_name_goes_into_the_lua_as_a_string_only():
                           capture_output=True, text=True, timeout=10)
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "name:web silent"
+
+
+# --- finding the chooser among the windows --------------------------------------
+
+
+def _win(cls, title="", addr="0x1"):
+    return {"address": addr, "class": cls, "title": title}
+
+
+def test_a_portal_window_is_the_chooser():
+    chooser, how = dialogs.find_chooser(
+        [_win("firefox", "Mozilla Firefox"), _win("xdg-desktop-portal-gtk", "Open File")])
+    assert chooser["class"] == "xdg-desktop-portal-gtk"
+    assert "xdg-desktop-portal-gtk" in how
+
+
+def test_nautilus_counts_only_when_its_title_reads_like_a_chooser():
+    # GNOME 50's portal delegates the chooser to Nautilus, but an ordinary
+    # Nautilus window is titled after its folder
+    assert dialogs.find_chooser([_win("org.gnome.Nautilus", "Documents")])[0] is None
+    chooser, how = dialogs.find_chooser([_win("org.gnome.Nautilus", "Pick Files")])
+    assert chooser is not None and "Pick Files" in how
+
+
+def test_a_floating_window_titled_like_a_chooser_is_the_last_resort():
+    chooser, _how = dialogs.find_chooser(
+        [_win("firefox", "Mozilla Firefox"),
+         {**_win("some-toolkit", "Save As"), "floating": True}])
+    assert chooser["class"] == "some-toolkit"
+
+
+def test_a_tiled_window_titled_like_a_chooser_is_not_it():
+    # a terminal running "Open Source Guide" is titled like one but is no dialog
+    assert dialogs.find_chooser([_win("kitty", "Open Source Guide")])[0] is None
+
+
+def test_the_most_recently_focused_floating_window_wins():
+    old = {**_win("gedit", "Open File", "0x1"), "floating": True, "focusHistoryID": 4}
+    new = {**_win("qtool", "Save As", "0x2"), "floating": True, "focusHistoryID": 0}
+    chooser, _how = dialogs.find_chooser([old, new])
+    assert chooser["address"] == "0x2"
+
+
+def test_no_chooser_says_why():
+    chooser, how = dialogs.find_chooser([_win("firefox", "Mozilla Firefox")])
+    assert chooser is None and "no window looks like a file chooser" in how

@@ -12,8 +12,8 @@ Bare `hypranium` (or `hypranium serve`) runs the MCP stdio server instead.
 ## Contents
 
 - [Conventions](#conventions): output, `--json`, errors, exit codes, captures, stdin, shared flags, bounds
-- Observation (work in read-only mode): [desktop](#desktop), [screenshot](#screenshot), [zoom](#zoom), [text_find](#text_find), [ui](#ui), [ui_find](#ui_find), [marks](#marks), [binds](#binds), [wait_for](#wait_for), [assert_state](#assert_state)
-- Acting (exit 3 under HYPRANIUM_READONLY): [pointer](#pointer), [keyboard](#keyboard), [click_ui](#click_ui), [hypr](#hypr), [launch](#launch), [use_bind](#use_bind), [sequence](#sequence), [clipboard](#clipboard)
+- Observation (work in read-only mode): [desktop](#desktop), [window_layout](#window_layout), [screenshot](#screenshot), [zoom](#zoom), [region_changed](#region_changed), [frame_diff](#frame_diff), [text_find](#text_find), [ui](#ui), [ui_find](#ui_find), [marks](#marks), [binds](#binds), [wait_for](#wait_for), [assert_state](#assert_state)
+- Acting (exit 3 under HYPRANIUM_READONLY): [pointer](#pointer), [keyboard](#keyboard), [click_ui](#click_ui), [file_picker](#file_picker), [hypr](#hypr), [launch](#launch), [use_bind](#use_bind), [sequence](#sequence), [clipboard](#clipboard)
 - Owner (the human's tools, not the agent's): [doctor](#doctor), [init](#init), [stop](#stop), [journal](#journal), [replay](#replay), [skill](#skill), [a11y](#a11y), [serve and --version](#serve-and---version)
 
 ## Conventions
@@ -467,6 +467,54 @@ address, "" = the active one), `workspace_active` (`--target`: a workspace),
 `ui_present` / `ui_absent` / `ui_enabled` / `ui_checked` / `ui_focused`
 (`--window`, `--name`), `shot_fresh` (`--shot`: a capture id; fresh means
 its window still exists and has not moved, resized or left the screen).
+## window_layout
+
+```
+hypranium window_layout
+```
+
+Flags: `--json` only.
+
+Where the windows are, read-only (it changes nothing and closes nothing):
+one header per monitor, its windows under it, then any window on no
+monitor and any pair sharing pixels on one workspace:
+
+```
+monitor eDP-1 at 0,0 1920x1080 ws 1
+  win 0x55a4... ws 1 kitty "shell" at 10,20 800x600
+overlap 0x55a4... / 0x55a6... on ws 1 40000 px
+```
+
+Exit codes: 0.
+
+## region_changed
+
+```
+hypranium region_changed [x,y,WxH] [--timeout S] [--poll S]
+```
+
+Waits until the pixels in a region (default: the focused monitor) change,
+comparing grim captures. A change must hold across two polls, so a blinking
+caret does not count and a message that arrived does. `--timeout` 0.2-300
+(default 10), `--poll` seconds between captures (0.1-5, default 0.3).
+
+On a change the region is captured again as a `screenshot` result (with its
+shot id); on a timeout it prints the largest change seen and exits 4.
+
+## frame_diff
+
+```
+hypranium frame_diff [VIDEO] [--cols N] [--rows N] [--from-frame N] [--to-frame N] [--out-dir DIR]
+```
+
+Reads a recording (default: the one this process finished last) as frames,
+not as a video: a contact sheet of `cols` x `rows` evenly spaced frames tiled
+into ONE image, and a motion trace summary - peak, mean, duplicate frames,
+the source's real repaint rate, a jerk ratio and whether frames arrived
+steadily. Needs ffmpeg and ffprobe. `--from-frame`/`--to-frame` narrow the
+sheet to a dense slice. Read the sheet it names, never the mp4.
+
+Exit codes: 0, 1.
 
 ## pointer
 
@@ -779,6 +827,24 @@ locked session, confinement, an authentication dialog. `--then ui` reads the
 clicked window even when the click handed focus to a dialog, so it is the
 cheapest verification. A stale mark (the window is gone, or `marks` was
 never called) is exit 1 with the known numbers in the message.
+
+## file_picker
+
+```
+hypranium file_picker PATH [--window ADDR] [--save] [--timeout S] [--dry-run]
+```
+
+Fills the open file chooser with PATH and confirms it through
+accessibility: sets its location field (ctrl+L shows it when hidden),
+presses Return and then its one Open/Save/Select button. `--window` names
+the chooser when the search picks the wrong one; `--save` lets PATH not
+exist yet (a save dialog); `--timeout` how long to wait for it to close.
+
+A follow-up dialog - "replace file?" above all - is NEVER answered: the
+result says one opened and leaves the decision to you. Prints
+`chooser_open`, `accepted` (the chooser closed), `path` and `detail`.
+
+Exit codes: 0, 1, 3.
 
 ## hypr
 

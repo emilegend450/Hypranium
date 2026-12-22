@@ -42,6 +42,7 @@ from hypranium import (
     journal,
     keymap,
     ocr,
+    record,
     safety,
     session,
     shots,
@@ -104,6 +105,8 @@ WaitEvent = Literal[
     "scratchpad", "fullscreen", "monitor_added", "monitor_removed", "keyboard_layout",
     "config_reload", "ui",
 ]
+RecordAction = Literal["start", "stop"]
+RecordTarget = Literal["screen", "region", "window"]
 
 INSTRUCTIONS = """\
 hypranium: computer use on the live Hyprland desktop. See windows,
@@ -343,6 +346,17 @@ def desktop() -> dict[str, Any]:
     return snap
 
 
+@journal.journaled("observe")
+def window_layout() -> dict[str, Any]:
+    """Read-only layout report of the windows now: every mapped window with
+    its address, class, title, workspace, `at`/`size` (global logical px) and
+    the monitor it sits on; the pairs sharing pixels on one workspace
+    (`overlapping`, with the shared area); and the windows outside every
+    monitor (`off_screen`). It changes nothing and closes nothing."""
+    trust.remember_seat()
+    return hyprctl.layout()
+
+
 def _grab_env(
     window: str = "",
     region: str = "",
@@ -578,6 +592,88 @@ def text_find(
     if meta.get("note"):  # e.g. a window not on screen: its pixels may be stale
         result["note"] = meta["note"]
     return result
+
+@journal.journaled("act")
+def screen_record(
+    action: RecordAction, path: str = "", target: RecordTarget = "screen",
+    region: str = "", window: str = "",
+) -> dict[str, Any]:
+    """Record the screen with wf-recorder. action='start' begins one:
+    `target` is screen (the focused monitor), region (`region` "x,y,WxH") or
+    window (a window's rect at start, by address; it follows the rect, not
+    the window). `path` is the file, default under the runtime dir. action=
+    'stop' finishes it, finalising the mp4, and returns the path, size and
+    seconds. One recording at a time; it is stopped at shutdown. Without
+    wf-recorder it refuses with what to install. Read the result with
+    frame_diff."""
+    if action == "start":
+        safety.touch("screen_record:start")
+        return record.start(path=path, target=target, region=region, window=window)
+    if action == "stop":
+        safety.touch("screen_record:stop")
+        return record.stop()
+    raise ValueError(f"unknown action {action!r}: start|stop")
+
+
+@journal.journaled("observe")
+def frame_diff(
+    video: str = "", cols: int = 4, rows: int = 3,
+    from_frame: int | None = None, to_frame: int | None = None, out_dir: str = "",
+) -> Any:
+    """Read a recording as frames, not as a video: a contact sheet (cols x
+    rows frames evenly spaced across the clip, tiled into ONE image, first
+    and last included) and a per-frame motion trace summary - peak, mean,
+    duplicate frames and the source's real repaint rate, a jerk ratio and
+    whether frames arrived steadily, and the delta series. `video`: a path
+    (default: the recording this process finished last); `from_frame`/
+    `to_frame` narrow the sheet to a dense slice; `out_dir` keeps the files.
+    Long clips are summarised, never returned whole."""
+    report = record.frame_diff(video, cols, rows, from_frame, to_frame, out_dir)
+    sheet = Path(str(report.get("sheet", "")))
+    if _image_mode() and sheet.is_file():
+        return [
+            _image(data=base64.b64encode(sheet.read_bytes()).decode(), mimeType="image/png"),
+            _text(_dump(report)),
+        ]
+    return report
+
+
+@journal.journaled("observe")
+def region_changed(
+    region: str = "", timeout: float = 10.0, poll: float = 0.3,
+) -> list[Any] | dict[str, Any]:
+    """Wait until the pixels in a region change. grim captures of `region`
+    "x,y,WxH" (default: the focused monitor) are compared with the one
+    before, and a change must hold across two polls: a caret that blinks
+    does not count, a message that arrived does. `timeout` seconds (0.2-300),
+    `poll` the gap between captures (0.1-5). On a change the region comes
+    back as a screen_shot with its shot id; on the timeout, the largest
+    change seen, and nothing was altered."""
+    if not 0.2 <= timeout <= 300:
+        raise ValueError(f"timeout {timeout}: use 0.2 to 300 seconds")
+    if not 0.1 <= poll <= 5:
+        raise ValueError(f"poll {poll}: use 0.1 to 5 seconds")
+    if region:
+        x, y, w, h = shot.parse_region(region)
+        args = ["-g", f"{x},{y} {w}x{h}"]
+        where: dict[str, Any] = {"target": "region", "geometry": [x, y, w, h]}
+    else:
+        monitors = hyprctl.query("monitors")
+        m = next((m for m in monitors if m.get("focused")), monitors[0])
+        args = ["-o", str(m["name"])]
+        where = {"target": "monitor", "monitor": str(m["name"]),
+                 "geometry": list(hyprctl.logical_rect(m))}
+    safety.touch("region_changed")
+    with _lock_released():  # registered as a wait: other calls run while it blocks
+        result = shots.wait_changed(args, timeout=timeout, poll=poll)
+    if not result["changed"]:
+        trust.remember_seat()
+        return {**result, **where}
+    return _deliver_capture(
+        region=region,
+        extra={**where, **{k: result[k] for k in ("changed", "waited_seconds", "polls",
+                                                 "change")}},
+    )
 
 
 def _resolve_window(window: str) -> dict[str, Any]:
@@ -2954,6 +3050,166 @@ def _read_back(before: str, after: str, text: str) -> str:
     if len(after) == len(before) + len(text) and text in after:
         return f"the field now holds the typed text ({len(after)} characters)"
     return f"the field changed, but not by exactly the typed text ({len(after)} characters now)"
+
+
+# --- filling a file chooser -----------------------------------------------------
+
+
+def _chooser_window(window: str = "") -> dict[str, Any]:
+    """The open file chooser: the window named, else the likeliest one."""
+    if window:
+        return _resolve_window(window)
+    clients = hyprctl.query("clients")
+    chooser, how = dialogs.find_chooser(clients)
+    if chooser is None:
+        listing = "; ".join(
+            f"{c.get('address')} {c.get('class')}: {c.get('title')}" for c in clients[:10]
+        ) or "none"
+        raise ValueError(
+            f"{how}, so nothing was typed. If you just pressed an upload or open "
+            "button, the chooser may still be appearing: wait for it (ui_wait "
+            f"window_open) and call again, or pass its address as window. Open: {listing}"
+        )
+    return chooser
+
+
+def _chooser_frame(bus: a11y.Bus, client: dict[str, Any]) -> tuple[str, str]:
+    """The chooser's accessibility frame. Raises A11yError when its app has
+    no tree."""
+    title, size = client.get("title", ""), tuple(client["size"])
+    app = a11y.app_for_pid(bus, client.get("pid"), title, size)
+    if app is None:
+        raise a11y.A11yError(
+            f"{client.get('class', 'the chooser')} exposes no accessibility tree, "
+            "so it cannot be filled by name")
+    return a11y.window_frame(bus, app[0], app[1], title, size)
+
+
+def _chooser_modal(bus: a11y.Bus, client: dict[str, Any]) -> dict[str, Any] | None:
+    """The modal dialog open in the chooser now, if it can be read."""
+    try:
+        return a11y.modal_dialog(bus, _chooser_frame(bus, client))
+    except a11y.A11yError:
+        return None
+
+
+@journal.journaled("act")
+def file_picker(
+    path: str, window: str = "", must_exist: bool = True, timeout: float = 5.0
+) -> dict[str, Any]:
+    """Fill an open file chooser with `path` and confirm it through
+    accessibility: set its location field (ctrl+L shows it when hidden),
+    press Return, then press its one confirm button (Open/Save/Select) if it
+    is still open. `window`: the chooser's address (default: find it);
+    `must_exist` (default) refuses a path that is not there, pass false for a
+    save dialog. A follow-up dialog - "replace file?" above all - is NEVER
+    answered: it is reported for you to decide. Returns {chooser_open,
+    accepted, path, detail, ...}; accepted means the chooser closed."""
+    path = os.path.expanduser(path.strip())
+    if not path:
+        raise ValueError("path is required: the file or folder to choose")
+    if not os.path.isabs(path):
+        raise ValueError(f"{path}: pass an absolute path; a chooser resolves relative "
+                         "names against whatever folder it shows")
+    if must_exist and not os.path.exists(path):
+        raise ValueError(f"{path} does not exist; for a save dialog pass must_exist=false")
+    timeout = min(max(float(timeout), 1.0), 30.0)
+    safety.touch("file_picker")
+
+    client = _chooser_window(window)
+    addr, cls = client["address"], client.get("class", "the chooser")
+    trust.guard_client(client)
+    trust.guard_session_lock(True, False)
+    bus = a11y.connect()
+    frame = _chooser_frame(bus, client)
+    open_modal = a11y.modal_dialog(bus, frame)
+    if open_modal is not None:
+        raise ValueError(
+            f"{cls} already shows a modal dialog {open_modal['name']!r}: answer it first. "
+            "hypranium never answers a 'replace file?' confirmation itself."
+        )
+    fields, _complete = a11y.editable_fields(bus, *frame)
+    showing = _showing_fields(bus, fields)
+    shown = ""
+    if not showing:
+        # ctrl+L is the shortcut a person uses to show a GTK chooser's location field
+        layout = hyprctl.active_layout()
+        if client.get("xwayland"):
+            raise trust.TrustError(_xwayland_keys(cls) + ", so ctrl+L could land in the "
+                                   "human's window")
+        kmap = keymap.for_layout(*layout)
+        chords = _layout_chords("key", "", "ctrl+l", kmap, layout, bg.refuse)
+        with _dialog_scope(client):
+            _send_chords(chords, addr)
+        fields, _complete, showing = _fields_after_key(bus, frame)
+        shown = "pressed ctrl+L to show its location field, then "
+    field = showing[0] if len(showing) == 1 else next(
+        (f for f in showing if "location" in a11y.parent_name(bus, f[0], f[1]).lower()), None)
+    if field is None:
+        why = (f"shows {len(showing)} text fields and none is its location field"
+               if showing else "shows no text field")
+        partly = "" if _complete else " (its tree was only partly read)"
+        raise ValueError(f"{cls} {why}{partly}{' after ctrl+L' if shown else ''}: pass window= "
+                         f"to name another, or set the field yourself with "
+                         f"{_name('click_ui')}(text=...)")
+    if field[2] == a11y.PASSWORD_ROLE:
+        raise trust.TrustError("the chooser's text field is a password field; refusing to fill it")
+    if journal.dry_run():
+        return {"dry_run": True, "path": path, "window": addr,
+                "detail": f"would {shown}set the chooser's location field to {len(path)} "
+                          "characters, press Return and confirm it"}
+    if not a11y.set_text(bus, field[0], field[1], path):
+        raise a11y.A11yError("the chooser's location field did not accept the path")
+    after = a11y.text_of(bus, field[0], field[1])
+    typed = (f"the field now holds the typed path ({len(after)} characters)" if after == path
+             else f"the field reads {len(after)} characters, not the typed path")
+
+    seat = _seat_now()
+    layout = hyprctl.active_layout()
+    kmap = keymap.for_layout(*layout)
+    chords = _layout_chords("key", "", "Return", kmap, layout, bg.refuse)
+    with _dialog_scope(client):
+        _send_chords(chords, addr)
+    time.sleep(_CHOOSER_SETTLE)
+
+    def follow_up(modal: dict[str, Any]) -> dict[str, Any]:
+        # never answered: a "replace file?" would destroy the file it names
+        return {"chooser_open": True, "accepted": False, "path": path, "window": addr,
+                "follow_up_dialog": modal,
+                "detail": "a follow-up dialog opened (often 'replace file?'). It was "
+                          "NOT answered: read it and decide, or choose another name"}
+
+    modal = _chooser_modal(bus, client)
+    if modal is not None:  # Return can open one already: do not press anything else
+        return follow_up(modal)
+    pressed = ""
+    if _window_now(addr) is not None:
+        button = a11y.confirm_button(bus, _chooser_frame(bus, client))
+        if button is not None and a11y.do_action(bus, button[0], button[1]):
+            pressed = f", then pressed its {button[2]!r} button"
+            time.sleep(_CHOOSER_SETTLE)
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+        if _window_now(addr) is None:
+            _untouched, warning = _seat_report(seat)
+            return {"chooser_open": False, "accepted": True, "path": path, "window": addr,
+                    "typed": typed,
+                    "detail": f"{shown}set the location field to the path{pressed} and the "
+                              f"chooser closed; check the app shows the file{warning}"}
+        modal = _chooser_modal(bus, client)
+        if modal is not None:
+            return follow_up(modal)
+    return {"chooser_open": True, "accepted": False, "path": path, "window": addr,
+            "typed": typed,
+            "detail": "the chooser is still open after the path was entered; it may show "
+                      "an error, or need its confirm button pressed (read it with ui_tree)"}
+
+
+def _window_now(address: str) -> dict[str, Any] | None:
+    """The window with this address, if it is still open."""
+    return next((c for c in hyprctl.query("clients") if c.get("address") == address), None)
 
 
 # roles whose "click" is taking keyboard focus, which GrabFocus does inside
@@ -5908,8 +6164,9 @@ _READONLY_DOCS = {
 # descriptions at registration time, hence the swap first). Acting tools
 # register only outside read-only mode; clipboard is double-gated: opt-in
 # env, never read-only.
-_OBSERVE_TOOLS = (desktop, screenshot, zoom, text_find, ui, ui_find, marks, binds, wait_for,
-                  assert_state, health_check, session_status)
+_OBSERVE_TOOLS = (desktop, window_layout, screenshot, zoom, region_changed, frame_diff,
+                  text_find, ui, ui_find, marks, binds, wait_for, assert_state, health_check,
+                  session_status)
 if READONLY:
     for _observe_tool in _OBSERVE_TOOLS:
         _observe_tool.__doc__ = _READONLY_DOCS.get(
@@ -5921,7 +6178,12 @@ if READONLY:
 # lists and approval prompts, where a bare `window_act` or `ui_tree` says little.
 _TITLES = {
     "desktop": "Desktop state",
+    "window_layout": "Window layout",
     "screenshot": "Screenshot",
+    "region_changed": "Wait for a region to change",
+    "frame_diff": "Frames of a recording",
+    "screen_record": "Record the screen",
+    "file_picker": "Fill a file chooser",
     "zoom": "Zoom in on a point",
     "text_find": "Find text on screen",
     "ui": "Read app controls",
@@ -6098,7 +6360,7 @@ def build_app() -> Any:
         tool_name = _TOOL_NAMES.get(name, name)
         # wait_for blocks for up to a minute (the indicator says so), and
         # lets other calls run meanwhile
-        if observe_tool is wait_for:
+        if observe_tool in (wait_for, region_changed):
             registered = _off_the_loop(_one_at_a_time(
                 observe_tool, yields=True, state="waiting", name=tool_name))
         else:
@@ -6108,7 +6370,8 @@ def build_app() -> Any:
         ), structured_output=False)(registered)
     if not READONLY:
         acting = [pointer, keyboard, click_ui, window_act, workspace_act, launch, use_bind,
-                  sequence, desktop_resize, browser_act, browser_eval]
+                  sequence, desktop_resize, browser_act, browser_eval, screen_record,
+                  file_picker]
         if CLIPBOARD:
             acting.append(clipboard)
         for acting_tool in acting:

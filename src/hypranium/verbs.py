@@ -35,9 +35,10 @@ from typing import Any
 
 from hypranium import __version__, env
 
-OBSERVE = ("desktop", "screenshot", "zoom", "text_find", "ui", "ui_find", "marks", "binds",
-           "wait_for", "assert_state")
-ACT = ("pointer", "keyboard", "click_ui", "hypr", "launch", "use_bind", "sequence")
+OBSERVE = ("desktop", "window_layout", "screenshot", "zoom", "region_changed", "frame_diff",
+           "text_find", "ui", "ui_find", "marks", "binds", "wait_for", "assert_state")
+ACT = ("pointer", "keyboard", "click_ui", "hypr", "launch", "use_bind", "sequence",
+       "file_picker")
 OWNER = ("doctor", "init", "stop", "journal", "replay", "skill", "a11y")
 ALIASES = {"click-ui": "click_ui", "use-bind": "use_bind", "wait-for": "wait_for",
            "text-find": "text_find"}
@@ -120,6 +121,33 @@ def build_parser() -> argparse.ArgumentParser:
                        help="move the capture to PATH (a .png name captures PNG)")
 
     verb("desktop", "monitors, workspaces, windows, active window, cursor, layers")
+
+    verb("window_layout", "where the windows are: rects, overlaps, off screen")
+
+    v = verb("region_changed", "block until a region's pixels change")
+    v.add_argument("region", nargs="?", default=_S, metavar="x,y,WxH",
+                   help="default: the focused monitor")
+    v.add_argument("--timeout", type=float, default=_S, metavar="S", help="0.2-300, default 10")
+    v.add_argument("--poll", type=float, default=_S, metavar="S",
+                   help="seconds between captures (0.1-5)")
+
+    v = verb("frame_diff", "a recording as a contact sheet and a motion trace")
+    v.add_argument("video", nargs="?", default=_S,
+                   help="default: the recording this process finished last")
+    v.add_argument("--cols", type=int, default=_S)
+    v.add_argument("--rows", type=int, default=_S)
+    v.add_argument("--from-frame", dest="from_frame", type=int, default=_S)
+    v.add_argument("--to-frame", dest="to_frame", type=int, default=_S)
+    v.add_argument("--out-dir", dest="out_dir", default=_S, metavar="DIR")
+
+    v = verb("file_picker", "fill an open file chooser with a path and confirm it")
+    v.add_argument("path")
+    v.add_argument("--window", default=_S, metavar="ADDR", help="the chooser's address")
+    v.add_argument("--save", dest="must_exist", action="store_false", default=_S,
+                   help="the path may not exist yet (a save dialog)")
+    v.add_argument("--timeout", type=float, default=_S, metavar="S")
+    v.add_argument("--dry-run", dest="dry_run", action="store_true", default=_S,
+                   help="run every check, deliver nothing, report the plan")
 
     v = verb("screenshot", "capture the focused monitor, a window, or a region")
     v.add_argument("--window", default=_S, metavar="ADDR", help="window address, or 'active'")
@@ -773,6 +801,10 @@ def _render_text_block(text: str) -> str:
 
 
 def _render_dict(tool: str, d: dict[str, Any]) -> str:
+    if tool == "window_layout":
+        return _render_layout(d)
+    if tool == "frame_diff" and "sheet" in d:
+        return _render_frames(d)
     if "monitors" in d:
         return _render_desktop(d)
     if tool == "text_find" and "results" in d:
@@ -894,6 +926,53 @@ def _render_desktop(snap: dict[str, Any]) -> str:
         g = s.get("geometry") or [None] * 4
         lines.append(f"layer {_safe(s.get('level'))} {_safe(s.get('namespace'))} at {g[0]},{g[1]} "
                      f"{g[2]}x{g[3]} kind {_safe(s.get('kind'))} on {_safe(s.get('monitor'))}")
+    return "\n".join(lines)
+
+
+def _render_layout(d: dict[str, Any]) -> str:
+    lines = []
+    for m in d.get("monitors") or []:
+        g = m.get("geometry") or [0, 0, 0, 0]
+        lines.append(f"monitor {_safe(m.get('name'))} at {g[0]},{g[1]} {g[2]}x{g[3]} "
+                     f"ws {_ws(m.get('active_workspace'))}")
+        for w in d.get("windows") or []:
+            if w.get("monitor") != m.get("name"):
+                continue
+            at, size = w.get("at") or [0, 0], w.get("size") or [0, 0]
+            line = (f"  win {w.get('address')} ws {_ws(w.get('workspace'))} "
+                    f"{_safe(w.get('class', ''))} {_q(w.get('title', ''))} "
+                    f"at {at[0]},{at[1]} {size[0]}x{size[1]}")
+            for flag in ("floating", "fullscreen"):
+                if w.get(flag):
+                    line += f" {flag}"
+            lines.append(line)
+    for w in d.get("windows") or []:
+        if not w.get("monitor"):
+            lines.append(f"off every monitor: win {w.get('address')} {_safe(w.get('class', ''))}")
+    for pair in d.get("overlapping") or []:
+        a, b = pair.get("windows") or ["?", "?"]
+        lines.append(f"overlap {a} / {b} on ws {_ws(pair.get('workspace'))} "
+                     f"{pair.get('area')} px")
+    return "\n".join(lines)
+
+
+def _render_frames(d: dict[str, Any]) -> str:
+    src = d.get("source") or {}
+    lines = [f"sheet {_safe(d.get('sheet'))} ({len(d.get('tiles') or [])} frames)"]
+    if src:
+        lines.append(f"source {src.get('width')}x{src.get('height')} {src.get('frames')} frames "
+                     f"{src.get('fps')} fps {src.get('duration')}s")
+    motion = d.get("motion") or {}
+    if motion:
+        lines.append(
+            f"motion peak={motion.get('peak')} mean={motion.get('mean')} "
+            f"duplicates={motion.get('duplicate_frames')} "
+            f"({motion.get('duplicate_pct')}%) source_fps={motion.get('source_fps_estimate')} "
+            f"jerk={motion.get('jerk_ratio')} steady={motion.get('steady')}")
+        if motion.get("reading"):
+            lines.append(_safe(motion["reading"]))
+    if d.get("next_step"):
+        lines.append(_safe(d["next_step"]))
     return "\n".join(lines)
 
 

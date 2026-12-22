@@ -1703,6 +1703,35 @@ COMBO_BOX_ROLE, TOGGLE_ROLE, SCROLL_BAR_ROLE = 11, 62, 48
 _STATE_VERTICAL = 29
 
 
+PUSH_BUTTON_ROLE = 43  # AtspiRole PUSH_BUTTON
+
+# What a file chooser's confirm button is named (the languages deskwright
+# covers). It is pressed only when it is the ONE showing, enabled button so
+# named: a guessed button in a save dialog could mean "replace".
+CONFIRM_NAMES = frozenset({
+    "open", "select", "save", "upload", "choose", "pick", "insert", "attach",
+    "öffnen", "auswählen", "speichern", "ouvrir", "abrir", "guardar",
+})
+
+
+def confirm_button(
+    bus: Bus, root: tuple[str, str], max_nodes: int = WALK_BUDGET
+) -> tuple[str, str, str] | None:
+    """(svc, path, name) of a chooser's confirm button, when exactly one
+    showing, enabled button is named like one (Open/Save/Select/...)."""
+    walk = _Walk(bus, root, max_nodes, fields=("role", "states", "name"))
+    found = []
+    for node in walk:
+        if walk.role(node) != PUSH_BUTTON_ROLE:
+            continue
+        if not {_STATE_SHOWING, _STATE_SENSITIVE} <= walk.states(node):
+            continue
+        name = walk.name(node)
+        if name.strip().lower() in CONFIRM_NAMES:
+            found.append((node[0], node[1], name))
+    return found[0] if len(found) == 1 else None
+
+
 def parent_role(bus: Bus, svc: str, path: str) -> int:
     """The AtspiRole number of the element's parent, -1 when unreadable."""
     try:

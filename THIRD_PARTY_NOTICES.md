@@ -33,8 +33,10 @@ SOFTWARE.
 ## deskwright
 
 `src/hypranium/ocr.py` ports deskwright's OCR word parsing, phrase matching
-and page-segmentation choice, and `src/hypranium/cdp.py` ports deskwright's
-`browser_devtools` CDP client, from
+and page-segmentation choice, `src/hypranium/cdp.py` ports deskwright's
+`browser_devtools` CDP client, and `src/hypranium/record.py` ports deskwright's
+frame analysis (`deskwright/frames.py`: the motion trace, the duplicate-frame
+and jerk-ratio summary, the evenly spaced contact sheet), from
 [tristanmuzzu/deskwright](https://github.com/tristanmuzzu/deskwright), by
 Tristan Rafe Muzzu. Upstream carries no NOTICE file; its LICENSE (Apache
 License 2.0), whose appendix names Copyright 2026 deskwright contributors,

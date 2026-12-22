@@ -1123,11 +1123,16 @@ no arguments   run the MCP stdio server (this is what MCP clients spawn)
 The tools as shell verbs (the same guards, journal and beacon as the MCP
 server; for agents that run commands). Observation, works in read-only mode:
   desktop                        monitors, workspaces, windows, active, cursor, layers
+  window_layout                  where the windows are: rects, overlaps, off screen
   screenshot [--window ADDR] [--region x,y,WxH] [--scale F] [--stable] [--lossless]
              [--out PATH]
   zoom X Y [--shot sN] [--size WxH] [--window ADDR] [--stable] [--lossless] [--out PATH]
   text_find TEXT [--window ADDR] [--region x,y,WxH] [--shot sN] [--min-confidence N]
             [--exact] [--limit N]
+  region_changed [x,y,WxH] [--timeout S] [--poll S]
+                                 block until a region's pixels change (default: focused monitor)
+  frame_diff [VIDEO] [--cols N] [--rows N] [--from-frame N] [--to-frame N] [--out-dir DIR]
+                                 a recording as a contact sheet and a motion trace
   ui [--window ADDR] [--name TEXT] [--all]
   ui_find [--window ADDR] [--name TEXT] [--role ROLE] [--all] [--offset N]
   marks [--window ADDR] [--name TEXT] [--out PATH]
@@ -1147,6 +1152,9 @@ which appends the effect; pointer, keyboard and click_ui take --allow-auth):
   click_ui NAME [--window ADDR] [--index I] [--button B] [--double]   or   click_ui --mark N
            or --ref REF (from ui_find); either one also takes --value N or --text TEXT|-
            to set the control instead, and --expect-name/--expect-role to verify it first
+  file_picker PATH [--window ADDR] [--save] [--timeout S]
+                                 fill an open file chooser and confirm it; never answers
+                                 a "replace?" dialog
   hypr workspace WS | focus_window ADDR | move_window ADDR WS | close_window ADDR
        | fullscreen [ADDR] | maximize [ADDR] | toggle_floating [ADDR] | toggle_pin [ADDR]
        | place_window ADDR X Y | resize_window ADDR W H | center_window ADDR

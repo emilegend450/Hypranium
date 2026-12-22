@@ -74,6 +74,49 @@ class Scope:
     before: frozenset[str] | None = None
 
 
+# a chooser's title reads like a verb on a file: Open File, Save As, Pick
+# Files. An ordinary Nautilus window is titled after its folder, so for it
+# the title must match too.
+_TITLE = re.compile(
+    r"\b(open|save|select|choose|upload|export|import|attach|pick|browse)\b",
+    re.IGNORECASE,
+)
+
+
+def find_chooser(clients: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, str]:
+    """The open file chooser among these hyprctl clients, and how it was
+    recognised; (None, why not) when none is open. A chooser named by the
+    caller (`target`) covers one this misses."""
+    portal = [p.lower() for p in PORTAL_CLASSES]
+
+    def cls(c: dict[str, Any]) -> str:
+        return str(c.get("class") or "").lower()
+
+    found = [c for c in clients if cls(c) in portal]
+    if found:
+        return found[-1], f"a window of {found[-1].get('class')}"
+    hosted = [c for c in clients if "nautilus" in cls(c)
+              and _TITLE.search(str(c.get("title") or ""))]
+    if hosted:
+        return hosted[-1], f"Nautilus's chooser {hosted[-1].get('title')!r}"
+    # Last resort: a title that reads like a chooser on a FLOATING window (a
+    # dialog is; a tiled terminal titled "Open Source Guide" is not), the
+    # one focused most recently first, since a chooser that just opened took
+    # the focus. Still only a guess: the tool then needs a text field in it
+    # before it types anything.
+    def recency(c: dict[str, Any]) -> int:
+        """Hyprland's focus history: 0 is the most recent, absent is oldest."""
+        value = c.get("focusHistoryID")
+        return value if isinstance(value, int) else 1 << 30
+
+    titled = [c for c in clients
+              if _TITLE.search(str(c.get("title") or "")) and c.get("floating")]
+    if titled:
+        titled.sort(key=recency)
+        return titled[0], f"a floating window titled {titled[0].get('title')!r}"
+    return None, "no window looks like a file chooser"
+
+
 def selector(ws: Any) -> str | None:
     """The workspace selector for a window rule, from a client's workspace
     (hyprctl's {id, name}, or a ref as workspace_ref gives it), or None

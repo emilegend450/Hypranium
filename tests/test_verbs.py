@@ -324,6 +324,25 @@ def test_clipboard_needs_the_same_opt_in_the_server_needs(stub, monkeypatch, cap
     assert capsys.readouterr().out == "hello\n"
 
 
+@pytest.mark.parametrize(("argv", "tool", "result", "want"), [
+    (["window_layout"], "window_layout",
+     {"monitors": [], "windows": [], "overlapping": [], "off_screen": []}, {}),
+    (["region_changed", "0,0 10x10", "--timeout", "2", "--poll", "0.5"], "region_changed",
+     {"changed": False, "detail": "nothing"},
+     {"region": "0,0 10x10", "timeout": 2.0, "poll": 0.5}),
+    (["frame_diff", "--cols", "2", "--rows", "1"], "frame_diff",
+     {"sheet": "/tmp/s.png", "source": {}, "motion": {}, "tiles": [],
+      "next_step": "read /tmp/s.png"},
+     {"cols": 2, "rows": 1}),
+    (["file_picker", "/tmp/x.pdf", "--save"], "file_picker",
+     {"accepted": True, "detail": "done"}, {"path": "/tmp/x.pdf", "must_exist": False}),
+])
+def test_the_new_verbs_map_their_arguments(stub, argv, tool, result, want):
+    calls = stub(tool, result)
+    assert verbs.main(argv) == 0
+    assert calls == [(tool, want)]
+
+
 def test_a_trust_refusal_is_exit_three_with_the_guards_reason(stub, capsys):
     stub("keyboard", trust.TrustError("0xabc (Signal) is outside the confinement scope"))
     assert verbs.main(["keyboard", "type", "hi", "--window", "0xabc"]) == verbs.EXIT_REFUSED

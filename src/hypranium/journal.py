@@ -629,7 +629,11 @@ REPLAYABLE = (
 # individually (each with `parent` set), so replaying the wrapper as well
 # would run everything twice. `desktop_resize` restarts the nested
 # compositor, which closes the windows the rest of a replay acts on.
-NOT_REPLAYED = ("sequence", "desktop_resize")
+# `screen_record` starts or stops a process a replay cannot pair back up
+# (and the recording would outlive it), and `file_picker` presses buttons
+# in whatever chooser happens to be open now, which need not be the one
+# the record saw.
+NOT_REPLAYED = ("sequence", "desktop_resize", "screen_record", "file_picker")
 
 
 def replayable(entry: dict[str, Any]) -> bool:

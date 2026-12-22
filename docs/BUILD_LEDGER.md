@@ -191,3 +191,9 @@ Orchestrator recovery map. Subagent hard limit: 10 for the whole build.
 - 2026-12-22: SWEEP dispatched (seat 6, new general subagent): merge the four branches into main
   in order m2, m3, m4, m5, resolve conflicts by union (keep m2's host_runtime_dir), full suite,
   then M6 docs/packaging/MCP registration/live-test checklist. Headless-CI research still running.
+- 2026-12-22: Headless CI research DONE (seat 5): docs/research/headless-hyprland-ci.md.
+  Verdict VIABLE: vkms DRM card + seatd + AQ_DRM_DEVICES + llvmpipe in an Arch container;
+  public green CI jobs (noti-fi, arch-tracker); Weston/sway/labwc cannot host Hyprland
+  (xdg_wm_base v5), KWin virtual is the fallback; Hyprland 0.57.2 via Arch container,
+  Ubuntu 26.04 package is 0.53.3. Sent to the sweep to add the experimental non-blocking
+  workflow per its instructions.

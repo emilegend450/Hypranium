@@ -1776,3 +1776,36 @@ def test_a_role_filter_reaches_the_field_a_label_names():
     els, _ = a11y.find_elements(bus, *root, name="Some label", role="entry",
                                 actionable=False)
     assert [e["path"] for e in els] == ["/city"]
+# --- the chooser's confirm button -----------------------------------------------
+
+
+def _chooser_nodes(open_states, extra_button=None):
+    nodes = {
+        ("svc", "/frame"): {"role": 19, "name": "Open File",
+                            "children": [("svc", "/open"), ("svc", "/cancel")]},
+        ("svc", "/open"): {"role": 43, "name": "Open", "states": open_states,
+                           "children": []},
+        ("svc", "/cancel"): {"role": 43, "name": "Cancel", "states": {24, 25},
+                             "children": []},
+    }
+    if extra_button:
+        nodes[("svc", "/frame")]["children"].append(("svc", "/second"))
+        nodes[("svc", "/second")] = {"role": 43, "name": extra_button,
+                                    "states": {24, 25}, "children": []}
+    return nodes
+
+
+def test_the_one_showing_confirm_button_is_found():
+    bus = FakeBus(_chooser_nodes({24, 25}))
+    assert a11y.confirm_button(bus, ("svc", "/frame")) == ("svc", "/open", "Open")
+
+
+def test_a_hidden_or_disabled_confirm_button_is_not_pressed():
+    for states in ({25}, {24}):
+        bus = FakeBus(_chooser_nodes(states))
+        assert a11y.confirm_button(bus, ("svc", "/frame")) is None
+
+
+def test_two_confirm_like_buttons_are_ambiguous():
+    bus = FakeBus(_chooser_nodes({24, 25}, extra_button="Save"))
+    assert a11y.confirm_button(bus, ("svc", "/frame")) is None
