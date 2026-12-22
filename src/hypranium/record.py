@@ -246,13 +246,6 @@ def sheet_filter(nums: list[int], cols: int, rows: int, tile_width: int = 320) -
     return f"select={select},scale={tile_width}:-1,tile={cols}x{rows}"
 
 
-def filter_quote(text: str) -> str:
-    """`text` as one ffmpeg filtergraph option value: single-quoted, with a
-    quote of its own closed and reopened (ffmpeg's escaping rule). Without it
-    a path holding `,` `:` `[` or `]` ends the option or the filter early."""
-    return "'" + text.replace("'", "'\\''") + "'"
-
-
 def parse_motion(text: str) -> list[float]:
     """The per-frame mean absolute differences from ffmpeg's
     metadata=print output (lavfi.signalstats.YAVG lines)."""
@@ -313,12 +306,12 @@ def summarise(motion: list[float], fps: float) -> dict[str, Any]:
     return out
 
 
-def _run_checked(argv: list[str]) -> str:
+def _run_checked(argv: list[str], cwd: Path | None = None) -> str:
     """One ffmpeg/ffprobe command; its own error line on failure, never a
     traceback out of the tool."""
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=120,
-                              check=False)
+                              check=False, cwd=cwd)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RecordError(f"{argv[0]} could not run: {exc}") from exc
     if done.returncode != 0:
@@ -351,6 +344,7 @@ def frame_diff(video: str = "", cols: int = 4, rows: int = 3,
         raise RecordError("pass video: the recording to read (this process recorded none)")
     if not src.is_file():
         raise RecordError(f"{src} is not a file")
+    src = src.resolve()  # the motion pass runs in the out dir, so -i must not be relative
     for exe in ("ffmpeg", "ffprobe"):
         if shutil.which(exe) is None:
             raise RecordError(f"{exe} not found: reading a recording needs ffmpeg "
@@ -382,10 +376,14 @@ def frame_diff(video: str = "", cols: int = 4, rows: int = 3,
     outdir.mkdir(parents=True, exist_ok=True)
     _run_checked(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vf",
                   sheet_filter(nums, cols, rows), "-frames:v", "1", str(sheet)])
+    # The stats file is a bare name, run in its own dir: a path interpolated
+    # into the filtergraph has three levels of ffmpeg escaping (graph, option
+    # value with its ':' separator, file), and a directory with a ':' in it
+    # cannot be made to work reliably. Nothing but a plain name goes in.
     _run_checked(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vf",
                   "tblend=all_mode=difference,signalstats,"
-                  f"metadata=print:key=lavfi.signalstats.YAVG:file={filter_quote(str(stats))}",
-                  "-f", "null", "-"])
+                  f"metadata=print:key=lavfi.signalstats.YAVG:file={stats.name}",
+                  "-f", "null", "-"], cwd=outdir)
     motion = summarise(parse_motion(stats.read_text(errors="replace")), info["fps"])
     return {
         **plan,

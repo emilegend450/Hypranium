@@ -3,6 +3,7 @@ fake command runner, and the frame-analysis helpers directly. No compositor
 and no real recording."""
 
 import json
+import shutil
 import signal
 import subprocess
 from pathlib import Path
@@ -202,12 +203,6 @@ def test_sheet_filter_selects_and_tiles():
     assert vf.endswith("tile=2x1")
 
 
-def test_a_filter_option_is_quoted():
-    # a path holding the filtergraph's separators must not end the option
-    assert record.filter_quote("/tmp/a,b:c[d].txt") == "'/tmp/a,b:c[d].txt'"
-    assert record.filter_quote("it's") == "'it'\\''s'"
-
-
 def test_parse_motion_reads_only_yavg_numbers():
     text = ("frame:0 pts:0\n"
             "lavfi.signalstats.YAVG=1.50\n"
@@ -258,8 +253,9 @@ def test_frame_diff_builds_a_sheet_and_a_motion_summary(tmp_path, monkeypatch):
                                                 "avg_frame_rate": "10/1"}],
                                     "format": {"duration": "1.0"}}))
         if "metadata=print" in " ".join(argv):
-            # the option value is quoted, as ffmpeg's filtergraph parser needs
-            stats = Path(argv[argv.index("-vf") + 1].split("file=", 1)[1].strip("'"))
+            # a bare name, written in the out dir the command runs in
+            name = argv[argv.index("-vf") + 1].split("file=", 1)[1]
+            stats = Path(kwargs.get("cwd") or ".") / name
             stats.write_text("\n".join(f"lavfi.signalstats.YAVG={v}"
                                        for v in [0, 4, 0, 4, 0]))
         else:
@@ -274,6 +270,30 @@ def test_frame_diff_builds_a_sheet_and_a_motion_summary(tmp_path, monkeypatch):
     assert out["motion"]["duplicate_frames"] == 3
     assert out["next_step"].startswith("read ")
     assert commands[0][0] == "ffprobe"
+    motion_cmd = next(argv for argv in commands if "metadata=print" in " ".join(argv))
+    assert "file=motion.txt" in motion_cmd[motion_cmd.index("-vf") + 1]  # no path in it
+
+
+needs_ffmpeg = pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="needs ffmpeg and ffprobe",
+)
+
+
+@needs_ffmpeg
+def test_a_real_ffmpeg_run_with_separators_in_the_out_dir(tmp_path):
+    # the stats file is written by name in its own dir, so a ':' (which an
+    # option value splits on), a ',', brackets and a quote in the directory
+    # cannot break the filtergraph. Real ffmpeg, a generated clip.
+    video = tmp_path / "clip.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                    "testsrc=size=32x24:rate=10:duration=1", "-pix_fmt", "yuv420p",
+                    str(video)], check=True)
+    out = tmp_path / "it's, a: [dir]"
+    report = record.frame_diff(str(video), cols=2, rows=1, out_dir=str(out))
+    assert Path(report["sheet"]).is_file()
+    assert (out / "motion.txt").is_file()
+    assert report["motion"]["peak"] > 0  # testsrc moves
 
 
 def test_frame_diff_needs_a_video(monkeypatch):
