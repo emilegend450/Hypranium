@@ -133,6 +133,7 @@ def test_start_builds_a_private_session(tmp_path, monkeypatch, spawned):
         assert os.environ["WAYLAND_DISPLAY"] == "wayland-1"
         assert os.environ["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={runtime / 'bus'}"
         assert "AT_SPI_BUS_ADDRESS" not in os.environ
+        assert "DISPLAY" not in os.environ  # Wayland only, no X11 fallback
         # the private session bus sees the private runtime dir but keeps the
         # owner's config home, and never the host's display
         dbus_argv, dbus_kwargs = spawned[0]
@@ -141,11 +142,12 @@ def test_start_builds_a_private_session(tmp_path, monkeypatch, spawned):
         assert dbus_kwargs["env"]["XDG_CONFIG_HOME"] == str(host_config)
         assert "WAYLAND_DISPLAY" not in dbus_kwargs["env"]
         assert "DISPLAY" not in dbus_kwargs["env"]
-        # hidden: the compositor is headless, with the private bus and config
+        # hidden: the compositor is headless, with the private bus; its config
+        # is the --config argument, so nested apps keep the owner's config home
         argv, kwargs = compositor_calls(spawned)[0]
         assert argv == ["Hyprland", "--config", str(runtime / "config" / "hypr" / "hyprland.conf")]
         assert kwargs["env"]["XDG_RUNTIME_DIR"] == str(runtime)
-        assert kwargs["env"]["XDG_CONFIG_HOME"] == str(runtime / "config")
+        assert kwargs["env"]["XDG_CONFIG_HOME"] == str(host_config)
         assert kwargs["env"]["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={runtime / 'bus'}"
         assert "WAYLAND_DISPLAY" not in kwargs["env"]
         assert "DISPLAY" not in kwargs["env"]
@@ -158,6 +160,7 @@ def test_start_builds_a_private_session(tmp_path, monkeypatch, spawned):
     assert not runtime.exists()
     assert os.environ["XDG_RUNTIME_DIR"] == str(host)
     assert os.environ["AT_SPI_BUS_ADDRESS"] == "unix:path=/host/atspi"
+    assert os.environ["DISPLAY"] == ":1"
 
 
 def test_nested_window_links_the_host_socket(tmp_path, monkeypatch, spawned):
@@ -325,11 +328,35 @@ def test_a_document_portal_mount_is_unmounted_before_removal(tmp_path, monkeypat
     class Done:
         returncode = 0
 
+    monkeypatch.setattr(session.os.path, "ismount", lambda path: True)
     monkeypatch.setattr(session.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(session.subprocess, "run",
                         lambda argv, **kwargs: (ran.append(argv), Done())[1])
     assert session._unmount_doc_portal(runtime) is True
     assert ran and ran[0][:3] == ["fusermount3", "-u", "-z"] and ran[0][3] == str(runtime / "doc")
+
+
+def test_a_successful_unmount_lets_the_dir_be_removed(tmp_path, monkeypatch):
+    # fusermount -u leaves the mountpoint directory behind: the second check
+    # must read the mount, not the path, or the dir is leaked with a false
+    # warning
+    runtime = tmp_path / "runtime"
+    (runtime / "doc").mkdir(parents=True)
+    mounted = {"doc": True}
+
+    class Done:
+        returncode = 0
+
+    def fake_run(argv, **kwargs):
+        mounted["doc"] = False  # the unmount worked; the directory survives
+        return Done()
+
+    monkeypatch.setattr(session.os.path, "ismount", lambda path: mounted["doc"])
+    monkeypatch.setattr(session.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(session.subprocess, "run", fake_run)
+    monkeypatch.setattr(session, "_terminate_bound", lambda runtime: None)
+    assert session._cleanup_runtime(runtime) is True
+    assert not runtime.exists()
 
 
 def test_a_mount_that_will_not_unmount_is_not_deleted_through(tmp_path, monkeypatch):
@@ -458,6 +485,15 @@ def test_ensure_session_env_in_nested_mode_never_adopts_the_host(tmp_path, monke
     session.ensure_session_env()
     assert called == [True]
     assert "HYPRLAND_INSTANCE_SIGNATURE" not in os.environ
+
+
+def test_host_runtime_dir_falls_back_when_the_host_had_none(tmp_path, monkeypatch):
+    class FakeNested:
+        _saved_env = {"XDG_RUNTIME_DIR": None}  # the host had none
+
+    monkeypatch.setattr(session, "_nested", FakeNested())
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "nested"))  # after the swap
+    assert session.host_runtime_dir() == Path(f"/run/user/{os.getuid()}")
 
 
 def test_ensure_nested_starts_one_desktop(monkeypatch):

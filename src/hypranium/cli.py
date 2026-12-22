@@ -966,12 +966,20 @@ def replay(argv: list[str]) -> int:
         return 1
     entries = list(journal.read(source))
     plan = [e for e in entries if journal.replayable(e)]
-    skipped = [e for e in entries if e.get("kind") == "act"
-               and e.get("tool") in journal.NOT_REPLAYED]
     if args.start:
         plan = [e for e in plan if e.get("seq", 0) >= args.start]
     if args.end:
         plan = [e for e in plan if e.get("seq", 0) <= args.end]
+    # What this run deliberately leaves out: a successful act entry in range
+    # that replay never re-issues. `sequence` is not counted, its steps are
+    # in the plan on their own.
+    skipped = [
+        e for e in entries
+        if e.get("kind") == "act" and e.get("outcome") == "ok" and not e.get("by")
+        and e.get("tool") in journal.NOT_REPLAYED and e.get("tool") != "sequence"
+        and (not args.start or e.get("seq", 0) >= args.start)
+        and (not args.end or e.get("seq", 0) <= args.end)
+    ]
     if skipped:
         names = ", ".join(sorted({_safe(e.get("tool")) for e in skipped}))
         print(f"note: {len(skipped)} recorded action(s) are never replayed ({names})\n")

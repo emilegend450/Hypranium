@@ -77,10 +77,11 @@ def host_runtime_dir() -> Path:
     """The runtime dir of the process that started this one: the human's,
     even while a nested desktop has replaced XDG_RUNTIME_DIR. What must stay
     visible to them (the activity beacon, `hypranium stop`) lives there."""
-    if _nested is not None:
+    if _nested is not None and _nested._saved_env:
         saved = _nested._saved_env.get("XDG_RUNTIME_DIR")
-        if saved:
-            return Path(saved)
+        # the host may have had none: fall back to where a session's is,
+        # never to the nested value now in os.environ
+        return Path(saved) if saved else Path(f"/run/user/{os.getuid()}")
     return _runtime_dir()
 
 
@@ -138,6 +139,7 @@ _SESSION_VARS = (
     "WAYLAND_DISPLAY",
     "DBUS_SESSION_BUS_ADDRESS",
     "AT_SPI_BUS_ADDRESS",
+    "DISPLAY",
 )
 
 # Hyprland reads its config from $XDG_CONFIG_HOME/hypr, so the nested session
@@ -336,12 +338,11 @@ class NestedSession:
         return e
 
     def _compositor_env(self) -> dict[str, str]:
-        """What the nested compositor runs with: the sandbox environment, a
-        private config home so it never reads the owner's hyprland.conf, and
+        """What the nested compositor runs with: the sandbox environment and
         the host's Wayland socket only in nested-window, where its window is
-        drawn in the host session."""
+        drawn in the host session. Its config is the --config argument, so
+        XDG_CONFIG_HOME stays the owner's for the apps it starts."""
         e = self._sandbox_env()
-        e["XDG_CONFIG_HOME"] = str(self.config_home())
         if self.mode == "nested-window":
             host = self._host_wayland
             if host is None:
@@ -398,6 +399,7 @@ class NestedSession:
             "DBUS_SESSION_BUS_ADDRESS": self.dbus_address,
         })
         os.environ.pop("AT_SPI_BUS_ADDRESS", None)
+        os.environ.pop("DISPLAY", None)  # Wayland only: no X11 fallback in the agent's session
 
     def _leave_env(self) -> None:
         for name, value in self._saved_env.items():
@@ -666,9 +668,9 @@ def _cleanup_runtime(runtime: Path) -> bool:
     (deleting through it could touch the owner's real documents), terminate
     helpers still bound to it, then delete it. False, and nothing deleted,
     when the mount could not be unmounted: a stale dir is the lesser evil."""
-    _unmount_doc_portal(runtime)
+    unmounted = _unmount_doc_portal(runtime)
     _terminate_bound(runtime)
-    if not _unmount_doc_portal(runtime):
+    if not (unmounted or _unmount_doc_portal(runtime)):
         return False
     shutil.rmtree(runtime, ignore_errors=True)
     return True
@@ -676,9 +678,13 @@ def _cleanup_runtime(runtime: Path) -> bool:
 
 def _unmount_doc_portal(runtime: Path) -> bool:
     """Unmount the document portal's FUSE mount inside the runtime dir.
-    True when nothing is mounted there afterwards."""
+    True when nothing is mounted there afterwards.
+
+    A successful unmount leaves the mountpoint DIRECTORY behind, so what is
+    checked is the mount, not the path: a second call after a success must
+    not report a failure."""
     doc = runtime / "doc"  # the xdg-document-portal's FUSE mount
-    if not doc.exists():
+    if not os.path.ismount(doc):
         return True
     for tool in ("fusermount3", "fusermount", "umount"):
         if shutil.which(tool) is None:
@@ -693,7 +699,7 @@ def _unmount_doc_portal(runtime: Path) -> bool:
             continue
         if done.returncode == 0:
             return True
-    return not doc.exists()
+    return not os.path.ismount(doc)
 
 
 def _bound_pids(runtime: Path, proc_root: Path = Path("/proc")) -> list[int]:

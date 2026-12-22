@@ -479,15 +479,38 @@ def test_a_recorded_resize_is_skipped_with_a_note(tmp_path, live, calls, capsys)
         {"v": 1, "seq": 1, "ts": "2026-08-02T09:00:00.000Z", "kind": "act",
          "tool": "desktop_resize", "args": {"width": 800, "height": 600},
          "outcome": "ok", "ms": 5},
+        # the sequence wrapper is not counted: its steps are replayed alone
         {"v": 1, "seq": 2, "ts": "2026-08-02T09:00:01.000Z", "kind": "act",
+         "tool": "sequence", "args": {"steps": []}, "outcome": "ok", "ms": 5},
+        # nor a resize that was refused
+        {"v": 1, "seq": 3, "ts": "2026-08-02T09:00:02.000Z", "kind": "act",
+         "tool": "desktop_resize", "args": {"width": 800, "height": 600},
+         "outcome": "refused", "ms": 5, "error": "TrustError: no"},
+        {"v": 1, "seq": 4, "ts": "2026-08-02T09:00:03.000Z", "kind": "act",
          "tool": "keyboard", "args": {"action": "key", "keys": "enter"},
          "outcome": "ok", "ms": 5},
     ]
     path = tmp_path / "resize.ndjson"
     path.write_text("".join(json.dumps(e) + "\n" for e in entries))
     assert cli.replay([str(path), "--execute", "--yes"]) == 0
-    assert "never replayed (desktop_resize)" in capsys.readouterr().out
+    assert "note: 1 recorded action(s) are never replayed (desktop_resize)" in (
+        capsys.readouterr().out)
     assert [name for name, _ in calls] == ["keyboard"]
+
+
+def test_the_skip_note_follows_the_requested_range(tmp_path, live, capsys):
+    entries = [
+        {"v": 1, "seq": 1, "ts": "2026-08-02T09:00:00.000Z", "kind": "act",
+         "tool": "desktop_resize", "args": {"width": 800, "height": 600},
+         "outcome": "ok", "ms": 5},
+        {"v": 1, "seq": 2, "ts": "2026-08-02T09:00:01.000Z", "kind": "act",
+         "tool": "keyboard", "args": {"action": "key", "keys": "enter"},
+         "outcome": "ok", "ms": 5},
+    ]
+    path = tmp_path / "range.ndjson"
+    path.write_text("".join(json.dumps(e) + "\n" for e in entries))
+    assert cli.replay([str(path), "--from", "2"]) == 0
+    assert "never replayed" not in capsys.readouterr().out
 
 
 def test_an_mcp_marks_click_still_needs_a_live_capture(tmp_path, live, capsys):
