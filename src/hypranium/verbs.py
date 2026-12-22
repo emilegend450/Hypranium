@@ -35,11 +35,12 @@ from typing import Any
 
 from hypranium import __version__, env
 
-OBSERVE = ("desktop", "screenshot", "zoom", "ui", "ui_find", "marks", "binds", "wait_for",
-           "assert_state")
+OBSERVE = ("desktop", "screenshot", "zoom", "text_find", "ui", "ui_find", "marks", "binds",
+           "wait_for", "assert_state")
 ACT = ("pointer", "keyboard", "click_ui", "hypr", "launch", "use_bind", "sequence")
 OWNER = ("doctor", "init", "stop", "journal", "replay", "skill", "a11y")
-ALIASES = {"click-ui": "click_ui", "use-bind": "use_bind", "wait-for": "wait_for"}
+ALIASES = {"click-ui": "click_ui", "use-bind": "use_bind", "wait-for": "wait_for",
+           "text-find": "text_find"}
 THEN = ("none", "desktop", "ui", "screenshot")
 HYPR_ACTIONS = (
     "workspace", "focus_window", "move_window", "close_window", "fullscreen", "maximize",
@@ -134,6 +135,19 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--shot", default=_S, metavar="sN",
                    help="X Y are pixels of this capture, by its shot id")
     capture(v)
+
+    v = verb("text_find", "OCR: where visible text is on screen, in global coordinates",
+             ("text-find",))
+    v.add_argument("text", metavar="TEXT", help="the visible string to look for")
+    v.add_argument("--window", default=_S, metavar="ADDR")
+    v.add_argument("--region", default=_S, metavar="x,y,WxH")
+    v.add_argument("--shot", default=_S, metavar="sN",
+                   help="read this capture again, by its shot id")
+    v.add_argument("--min-confidence", dest="min_confidence", type=int, default=_S,
+                   metavar="N", help="drop reads under N (default 55)")
+    v.add_argument("--exact", action="store_true", default=_S,
+                   help="whole words only (matching ignores case)")
+    v.add_argument("--limit", type=int, default=_S, metavar="N", help="default 10")
 
     v = verb("ui", "a window's controls by name with exact click points and values")
     v.add_argument("--window", default=_S, metavar="ADDR")
@@ -694,6 +708,8 @@ def exit_for(tool: str, result: Any) -> int:
             return EXIT_NORESULT  # a ui wait's timeout, the nearest names in a second block
         if tool == "sequence" and ": stopped after" in head.split("\n", 1)[0]:
             return EXIT_NORESULT
+    if isinstance(result, dict) and tool == "text_find" and not result.get("matches"):
+        return EXIT_NORESULT  # ran, but the text was not on screen
     return EXIT_OK
 
 
@@ -759,6 +775,17 @@ def _render_text_block(text: str) -> str:
 def _render_dict(tool: str, d: dict[str, Any]) -> str:
     if "monitors" in d:
         return _render_desktop(d)
+    if tool == "text_find" and "results" in d:
+        lines = [f'{d["matches"]} match(es) for "{_safe(d["query"])}" on shot {d["shot"]}']
+        for r in d["results"]:
+            b = r["bounds"]
+            lines.append(f'  "{_safe(r["text"])}" conf {r["confidence"]} @{b["x"]},{b["y"]} '
+                         f'{b["width"]}x{b["height"]} click {r["click_at"][0]},{r["click_at"][1]}')
+        if d.get("detail"):
+            lines.append(f"  {_safe(d['detail'])}")
+        if d.get("note"):  # e.g. a hidden window's capture may be stale
+            lines.append(f"note {_safe(d['note'])}")
+        return "\n".join(lines)
     if tool == "wait_for" and "event" in d:
         # `openwindow address=0x.. class=firefox title="Inbox"`, with an
         # `already: ` prefix when the condition held before the wait began

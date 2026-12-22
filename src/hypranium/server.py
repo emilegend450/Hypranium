@@ -37,6 +37,7 @@ from hypranium import (
     indicator,
     journal,
     keymap,
+    ocr,
     safety,
     session,
     shots,
@@ -110,7 +111,7 @@ sets a slider, spin button or whole text field. `ui_tree` lists controls
 with their current values (in a browser, the page only); `marks` shows
 a numbered screenshot, then `ui_act(mark=N)`. When an app exposes no
 tree (terminals, canvas UIs, Chrome or Electron without a flag), use
-`screen_shot`, `screen_zoom` and `pointer_act`.
+`screen_shot`, `screen_zoom`, `text_find` and `pointer_act`.
 
 Acting tools take then='desktop'|'ui'|'screenshot' to return the result
 inline. `use_bind` runs a keybind from `binds`, except one
@@ -122,7 +123,7 @@ stops on a structural desktop change and says how far delivery got. It
 misses a bare focus change, so give keyboard steps window=.
 
 Coordinates: global logical pixels; for a point read off an image,
-pass shot= and image pixels to `pointer_act` or `screen_zoom` (zoom in first).
+pass shot= and image pixels to `pointer_act` or `screen_zoom`.
 
 A refusal says why and what to do instead: follow it, do not retry
 unchanged. The human shares the cursor and keyboard: finish
@@ -198,11 +199,11 @@ exposes one; `marks` adds a numbered screenshot plus legend when you want
 to SEE the controls. Use
 `screen_shot` (focused monitor, a window, or a region) and `screen_zoom` (a
 native-resolution crop around a point) when the tree exposes nothing
-(terminals, canvas UIs, Electron/Chrome without a flag). `binds`
-lists the owner's own keybinds, useful for understanding their
-workflows. To notice a change (an app starting, a title updating, a
-layer appearing), block on `ui_wait` instead of re-capturing in a
-loop.
+(terminals, canvas UIs, Electron/Chrome without a flag). `text_find` locates
+text by OCR. `binds` lists the owner's own keybinds, useful for
+understanding their workflows. To notice a change (an app starting, a title
+updating, a layer appearing), block on `ui_wait` instead of re-capturing in
+a loop.
 
 Coordinates: one space everywhere, Hyprland global logical pixels
 (window `at`, cursor). Screenshots are pixel space: map back with
@@ -511,6 +512,63 @@ def zoom(
         stable=stable,
         shot_client=client,
     )
+
+
+@journal.journaled("observe")
+def text_find(
+    text: str,
+    window: str = "",
+    region: str = "",
+    shot: str = "",
+    min_confidence: int | None = None,
+    exact: bool = False,
+    limit: int | None = None,
+) -> dict[str, Any]:
+    """OCR: where visible text is on screen, for an app with no accessibility
+    tree (Chrome, Electron, Qt, canvas). Captures the focused monitor, a
+    `window` ("active" or an address) or a `region` "x,y,WxH", or reads an
+    existing `shot` id (captured again when its pixels are not kept), and
+    returns each match's text, confidence, bounding `bounds` and centre
+    `click_at` in GLOBAL logical coordinates, plus the `shot` id they map
+    to. Matching ignores case; `exact` keeps whole words only, and a phrase
+    matches consecutive words on one line. `min_confidence` (default 55)
+    drops noisy reads, `limit` caps results (default 10). OCR misses
+    icon-only and low-contrast text: ui_tree is surer when the app has a
+    tree."""
+    safety.touch("text_find")
+    if min_confidence is not None and min_confidence < 0:
+        raise ValueError("min_confidence must be 0 or more")
+    if limit is not None and limit < 1:
+        raise ValueError("limit must be 1 or more")
+    if shot:
+        if window or region:
+            raise ValueError("pass shot OR window/region, not both")
+        sh = shots.get(shot)
+        problem = _shot_problem(sh)
+        if problem is not None:
+            raise trust.TrustError(f"{problem.text}; take a new screenshot")
+        ref = shots.reference(sh.id)
+        if ref is not None:
+            return ocr.find(sh, ocr.ppm(*ref), text, min_confidence, exact, limit)
+        # no kept pixels (read-only mode keeps none): capture the shot's
+        # own target again, which a read-only session may do
+        if sh.window:
+            window = sh.window
+        else:
+            x, y = (round(v) for v in sh.origin)
+            w, h = (round(v) for v in sh.size)
+            region = f"{x},{y},{w}x{h}"
+    if window:
+        with contextlib.suppress(Exception):  # the capture says what is wrong with it
+            _freshen(_resolve_window(window))
+    data, meta = _grab_env(window, region)
+    _register_shot(meta)
+    trust.notify_capture()  # HYPRANIUM_MARK: flash an on-screen notice, rate-limited
+    trust.remember_seat()  # a fresh capture re-arms the strict seat guard
+    result = ocr.find(shots.get(meta["shot"]), data, text, min_confidence, exact, limit)
+    if meta.get("note"):  # e.g. a window not on screen: its pixels may be stale
+        result["note"] = meta["note"]
+    return result
 
 
 def _resolve_window(window: str) -> dict[str, Any]:
@@ -5573,7 +5631,7 @@ _READONLY_DOCS = {
 # descriptions at registration time, hence the swap first). Acting tools
 # register only outside read-only mode; clipboard is double-gated: opt-in
 # env, never read-only.
-_OBSERVE_TOOLS = (desktop, screenshot, zoom, ui, ui_find, marks, binds, wait_for,
+_OBSERVE_TOOLS = (desktop, screenshot, zoom, text_find, ui, ui_find, marks, binds, wait_for,
                   assert_state, health_check, session_status)
 if READONLY:
     for _observe_tool in _OBSERVE_TOOLS:
@@ -5588,6 +5646,7 @@ _TITLES = {
     "desktop": "Desktop state",
     "screenshot": "Screenshot",
     "zoom": "Zoom in on a point",
+    "text_find": "Find text on screen",
     "ui": "Read app controls",
     "marks": "Screenshot with numbered controls",
     "binds": "List keybinds",

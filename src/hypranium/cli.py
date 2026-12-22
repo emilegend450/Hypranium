@@ -146,6 +146,17 @@ def _check_screenshot() -> tuple[bool, str]:
     return True, f"grim capture ok on {m.get('name', 'the focused monitor')} ({len(data)} bytes)"
 
 
+def _check_ocr() -> tuple[bool, str]:
+    """tesseract is what text_find reads the screen with; every other tool
+    works without it, but an agent reaching for OCR should know first."""
+    from hypranium import ocr
+
+    if not ocr.available():
+        return False, ("tesseract not found; text_find needs it (tesseract-ocr on "
+                       "Debian/Ubuntu, tesseract on Arch)")
+    return True, f"tesseract found ({shutil.which('tesseract')})"
+
+
 def _window_capture_note() -> tuple[bool, str]:
     """Informational: grim -T (grim 1.5+) is what lets a window screenshot
     capture the window itself; without it, window screenshots crop the
@@ -358,6 +369,7 @@ CHECKS = (
     ("events", _check_events),
     ("pointer", _check_pointer),
     ("screenshot", _check_screenshot),
+    ("ocr", _check_ocr),
     ("window shots", _window_capture_note),
     ("accessibility", _check_accessibility),
     ("chromium", _chromium_note),
@@ -1099,6 +1111,8 @@ server; for agents that run commands). Observation, works in read-only mode:
   screenshot [--window ADDR] [--region x,y,WxH] [--scale F] [--stable] [--lossless]
              [--out PATH]
   zoom X Y [--shot sN] [--size WxH] [--window ADDR] [--stable] [--lossless] [--out PATH]
+  text_find TEXT [--window ADDR] [--region x,y,WxH] [--shot sN] [--min-confidence N]
+            [--exact] [--limit N]
   ui [--window ADDR] [--name TEXT] [--all]
   ui_find [--window ADDR] [--name TEXT] [--role ROLE] [--all] [--offset N]
   marks [--window ADDR] [--name TEXT] [--out PATH]
@@ -1126,9 +1140,9 @@ which appends the effect; pointer, keyboard and click_ui take --allow-auth):
   use_bind COMBO
   sequence STEPS|@file|- [--no-stop-on-change]
   clipboard read | write TEXT|-          needs HYPRANIUM_CLIPBOARD=1
-Every tool verb takes --json (raw result, one line). click-ui, use-bind and
-wait-for are accepted spellings. Exit: 0 ok, 1 error, 2 usage, 3 refused,
-4 no result. hypranium VERB [ACTION] --help shows the flags.
+Every tool verb takes --json (raw result, one line). click-ui, use-bind,
+wait-for and text-find are accepted spellings. Exit: 0 ok, 1 error, 2 usage,
+3 refused, 4 no result. hypranium VERB [ACTION] --help shows the flags.
 
 For the owner:
   doctor         diagnose dependencies, session, protocols; exit 0 if green

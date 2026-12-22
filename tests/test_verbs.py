@@ -94,6 +94,12 @@ def test_help_prints_and_exits_zero_even_with_piped_stdin(monkeypatch, capsys):
         assert "click_ui" in out and "wait_for" in out and "doctor" in out
 
 
+def test_the_usage_text_lists_every_verb():
+    # the skill promises --help lists every verb, so a new verb must land here too
+    for name in verbs.OBSERVE + verbs.ACT + verbs.OWNER + ("clipboard", "serve"):
+        assert f"  {name}" in cli._USAGE, name
+
+
 def test_version_prints_without_the_server(monkeypatch, capsys):
     monkeypatch.setattr(cli.sys, "argv", ["hypranium", "--version"])
     with pytest.raises(SystemExit) as e:
@@ -367,6 +373,8 @@ def test_no_result_is_exit_four():
     assert verbs.exit_for("click_ui", "clicked push button 'Ok' at (1, 2) in kitty") == 0
     assert verbs.exit_for("sequence", "sequence: stopped after 1/3 steps, desktop changed") == 4
     assert verbs.exit_for("sequence", "sequence: all 3/3 steps ran\n[0] ...") == 0
+    assert verbs.exit_for("text_find", {"matches": 0, "results": []}) == 4
+    assert verbs.exit_for("text_find", {"matches": 1}) == 0
     # a rehearsal is a result, whatever the tool
     assert verbs.exit_for("launch", "DRY RUN, nothing was delivered: would run kitty") == 0
 
@@ -453,6 +461,34 @@ def test_launch_and_wait_for_dicts(stub, capsys):
     stub("wait_for", {"event": "openlayer", "namespace": "wofi"})
     assert verbs.main(["wait-for", "layer_open", "--match", "wofi"]) == 0
     assert capsys.readouterr().out == "openlayer namespace=wofi\n"
+
+
+TEXT_FIND = {
+    "shot": "s5", "query": "Save", "matches": 1, "words_read": 4,
+    "note": "not on screen (no monitor is showing its workspace 9): it may show how it last looked",
+    "results": [{"text": "Save", "confidence": 91,
+                 "bounds": {"x": 120, "y": 340, "width": 42, "height": 18},
+                 "click_at": [141, 349]}],
+}
+
+
+def test_text_find_verb_maps_and_renders(stub, capsys):
+    calls = stub("text_find", TEXT_FIND)
+    argv = ["text_find", "Save", "--window", "0xa1", "--exact",
+            "--min-confidence", "80", "--limit", "3"]
+    assert verbs.main(argv) == 0
+    assert calls == [("text_find", {"text": "Save", "window": "0xa1", "exact": True,
+                                   "min_confidence": 80, "limit": 3})]
+    out = capsys.readouterr().out
+    assert '1 match(es) for "Save" on shot s5' in out
+    assert '"Save" conf 91 @120,340 42x18 click 141,349' in out
+    assert f"note {TEXT_FIND['note']}" in out
+
+
+def test_text_find_alias_maps_to_the_tool(stub):
+    calls = stub("text_find", TEXT_FIND)
+    assert verbs.main(["text-find", "Save"]) == 0
+    assert calls == [("text_find", {"text": "Save"})]
 
 
 def test_a_capture_prints_its_path_and_metadata_and_honors_out(monkeypatch, tmp_path, capsys):
