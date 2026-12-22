@@ -3,13 +3,14 @@
 `hypranium --help` lists every verb and `hypranium <verb> [<action>] --help` is
 the ground truth for its flags; this file mirrors that contract so you can
 read it without running anything. Verbs are the MCP tool names verbatim; `click_ui`,
-`use_bind` and `wait_for` also accept `click-ui`, `use-bind` and `wait-for`.
+`use_bind`, `wait_for` and `text_find` also accept `click-ui`, `use-bind`,
+`wait-for` and `text-find`.
 Bare `hypranium` (or `hypranium serve`) runs the MCP stdio server instead.
 
 ## Contents
 
 - [Conventions](#conventions): output, `--json`, errors, exit codes, captures, stdin, shared flags, bounds
-- Observation (work in read-only mode): [desktop](#desktop), [screenshot](#screenshot), [zoom](#zoom), [ui](#ui), [marks](#marks), [binds](#binds), [wait_for](#wait_for)
+- Observation (work in read-only mode): [desktop](#desktop), [screenshot](#screenshot), [zoom](#zoom), [text_find](#text_find), [ui](#ui), [marks](#marks), [binds](#binds), [wait_for](#wait_for)
 - Acting (exit 3 under HYPRANIUM_READONLY): [pointer](#pointer), [keyboard](#keyboard), [click_ui](#click_ui), [hypr](#hypr), [launch](#launch), [use_bind](#use_bind), [sequence](#sequence), [clipboard](#clipboard)
 - Owner (the human's tools, not the agent's): [doctor](#doctor), [init](#init), [stop](#stop), [journal](#journal), [replay](#replay), [skill](#skill), [a11y](#a11y), [serve and --version](#serve-and---version)
 
@@ -34,7 +35,7 @@ compact JSON.
 | 1 | runtime error: IPC down, window address gone, grim or wtype failed, no such bind, Lua bind |
 | 2 | usage: bad flag, missing argument, malformed JSON |
 | 3 | refused by a trust layer (confinement scope, authentication dialog, password field, locked session, launcher keyboard grab, strict-mode seat contention), by background mode (something the background cannot do, with what works instead), by a mode gate (HYPRANIUM_READONLY for acting verbs, HYPRANIUM_CLIPBOARD unset for clipboard), or by hypranium itself when an argument cannot go to Hyprland as given (`/--batch` or a NUL byte in it) |
-| 4 | ran but produced no result: wait_for timeout, launch saw no window, ui or marks found no accessibility tree or no elements, click_ui ambiguous or no tree, sequence stopped early |
+| 4 | ran but produced no result: wait_for timeout, launch saw no window, ui or marks found no accessibility tree or no elements, text_find found no match, click_ui ambiguous or no tree, sequence stopped early |
 
 **Captures** (`screenshot`, `zoom`, `marks`) never print bytes. Line 1 is the
 saved file path, line 2 the coordinate metadata as compact JSON: `shot`, the
@@ -205,6 +206,34 @@ with its own id: `hypranium pointer click 52 31 --shot s4`. `point` echoes the
 requested point in global pixels. Clamping means the requested point is not
 always the image center, which `--shot` takes care of. A `--shot` whose
 window moved, closed or left the screen is refused (exit 3): capture again.
+
+## text_find
+
+```
+hypranium text_find TEXT [--window ADDR|active] [--region x,y,WxH] [--shot sN] [--min-confidence N] [--exact] [--limit N]
+```
+
+Flags: `TEXT` is the visible string, matched case-insensitively. `--window`
+and `--region` capture as for `screenshot`; `--shot sN` reads that capture
+again (its kept pixels in the server, a fresh capture of the same
+window/region in a shell verb, which keeps no pixels), and the result names
+the shot it maps to. `--exact` keeps whole words only, and a phrase is
+consecutive words on one line; `--min-confidence N` drops noisy reads
+(default 55, 0 keeps all); `--limit N` caps the results (default 10).
+
+Output, one line per match, all coordinates global logical pixels:
+
+```
+1 match(es) for "Save" on shot s5
+  "Save" conf 91 @120,340 42x18 click 141,349
+```
+
+Exit codes: 0, 1, 3, 4 (no match).
+
+Notes: for apps with no accessibility tree (terminals, canvas, Electron or
+Chrome without the flag). OCR misses icon-only and low-contrast text, so a
+miss is not proof the text is absent. The centre `click` point is what
+`pointer click X Y` takes.
 
 ## ui
 

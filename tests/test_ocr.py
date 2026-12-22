@@ -75,8 +75,9 @@ def test_match_finds_a_word_by_substring_case_insensitively():
 
 
 def test_match_exact_keeps_whole_words_only():
-    assert ocr.match(WORDS, "send", exact=True) == []
-    assert [h["text"] for h in ocr.match(WORDS, "Send", exact=True)] == ["Send"]
+    # exact is about word boundaries, never about case
+    assert [h["text"] for h in ocr.match(WORDS, "send", exact=True)] == ["Send"]
+    assert ocr.match(WORDS, "Sen", exact=True) == []
 
 
 def test_match_joins_a_phrase_across_consecutive_words():
@@ -84,6 +85,11 @@ def test_match_joins_a_phrase_across_consecutive_words():
     assert hit["text"] == "Send message"
     assert (hit["x"], hit["y"], hit["width"], hit["height"]) == (22, 30, 260, 34)
     assert hit["confidence"] == 96
+
+
+def test_match_ignores_case_for_a_phrase():
+    [hit] = ocr.match(WORDS, "send MESSAGE")
+    assert hit["text"] == "Send message"
 
 
 def test_match_never_joins_a_phrase_across_lines():
@@ -192,6 +198,17 @@ def test_read_reports_a_timeout(monkeypatch):
         ocr.read(b"IMG")
 
 
+def test_read_reports_a_binary_it_cannot_start(monkeypatch):
+    monkeypatch.setattr(ocr.shutil, "which", lambda name: "/usr/bin/tesseract")
+
+    def gone(argv, **kwargs):
+        raise FileNotFoundError("tesseract")
+
+    monkeypatch.setattr(ocr.subprocess, "run", gone)
+    with pytest.raises(ocr.OcrError, match="could not run tesseract"):
+        ocr.read(b"IMG")
+
+
 def test_ppm_is_raw_rgb_with_a_header():
     assert ocr.ppm(2, 1, b"\x01\x02\x03\x04\x05\x06") == b"P6 2 1 255\n\x01\x02\x03\x04\x05\x06"
 
@@ -228,6 +245,17 @@ def test_a_failed_upscale_degrades_to_the_capture(monkeypatch):
     words = ocr.read(b"IMG", size=(400, 96))
     assert calls[1]["input"] == b"IMG"
     assert words[0]["x"] == 22
+
+
+def test_an_imagemagick_that_cannot_start_degrades_to_the_capture(monkeypatch):
+    def run(argv, **kwargs):
+        if argv[0] != "tesseract":
+            raise FileNotFoundError("magick")
+        return SimpleNamespace(returncode=0, stdout=TSV.encode(), stderr=b"")
+
+    monkeypatch.setattr(ocr.subprocess, "run", run)
+    monkeypatch.setattr(ocr.shutil, "which", lambda name: f"/usr/bin/{name}")
+    assert ocr.read(b"IMG", size=(400, 96))[0]["x"] == 22
 
 
 def test_find_hands_the_shots_image_size_to_the_upscaler(monkeypatch):
@@ -281,6 +309,21 @@ def test_find_min_confidence_drops_every_word(monkeypatch):
     assert ocr.find(sh, b"IMG", "Send", min_confidence=99)["words_read"] == 0
 
 
+def test_find_zero_min_confidence_is_a_real_threshold(monkeypatch):
+    # 0 keeps everything; it no longer falls back to the default 55
+    low = "\n".join([HEADER, _row("faint", 1, 2, 3, 4, 10.0)]) + "\n"
+    sh = _shot()
+    _fake_tesseract(monkeypatch, stdout=low)
+    assert ocr.find(sh, b"IMG", "faint", min_confidence=0)["matches"] == 1
+    _fake_tesseract(monkeypatch, stdout=low)
+    assert ocr.find(sh, b"IMG", "faint")["words_read"] == 0
+
+
+def test_find_refuses_a_limit_below_one():
+    with pytest.raises(ValueError, match="limit"):
+        ocr.find(_shot(), b"IMG", "Send", limit=0)
+
+
 def test_find_limit_caps_results_but_counts_every_match(monkeypatch):
     sh = _shot()
     _fake_tesseract(monkeypatch)
@@ -327,6 +370,53 @@ def test_text_find_captures_registers_and_maps(monkeypatch, tmp_path):
     assert shots.get("s1").origin == (100.0, 50.0)
     assert out["results"][0]["bounds"] == {"x": 111.0, "y": 65.0,
                                           "width": 42.5, "height": 13.5}
+
+
+def test_text_find_captures_go_through_the_trust_path(monkeypatch):
+    # every capture notifies (HYPRANIUM_MARK) and re-arms the strict seat
+    # guard, as screenshot's and marks' captures do
+    sh = _shot(kind="region", origin=(100, 50), size=(400, 300), image=(400, 300))
+    monkeypatch.setattr(srv.hyprctl, "batch_query", lambda cmds: [[], []])
+
+    def grab(window="", region="", scale=0.0, stable=False, lossless=False):
+        meta = {"target": "region", "geometry": [100, 50, 400, 300],
+                "image": [800, 600], "format": "jpeg", "scale": 2.0}
+        meta["_shot"] = {"raw": ["-g", "x"], "views": {}, "monitor": "eDP-1"}
+        return b"\xff\xd8jpeg", meta
+
+    monkeypatch.setattr(srv, "_grab_env", grab)
+    _fake_tesseract(monkeypatch)
+    noted, seated = [], []
+    monkeypatch.setattr(srv.trust, "notify_capture", lambda: noted.append(True))
+    monkeypatch.setattr(srv.trust, "remember_seat", lambda: seated.append(True))
+    srv.text_find("Send", shot=sh.id)  # the recapture, no kept pixels
+    srv.text_find("Send", region="100,50,400x300")
+    assert len(noted) == 2 and len(seated) == 2
+
+
+def test_text_find_freshens_a_window_before_capturing_it(monkeypatch):
+    # a hidden or suspended window can show stale pixels until it gets a frame
+    fresh = []
+    monkeypatch.setattr(srv, "_resolve_window", lambda w: {"address": "0xa1"})
+    monkeypatch.setattr(srv, "_freshen", lambda client: fresh.append(client["address"]))
+
+    def grab(window="", region="", scale=0.0, stable=False, lossless=False):
+        meta = {"target": "window", "window": "0xa1", "geometry": [0, 0, 100, 100],
+                "image": [100, 100], "format": "jpeg", "scale": 1.0, "visible": True}
+        meta["_shot"] = {"raw": [], "views": {}, "monitor": "eDP-1", "stable_id": ""}
+        return b"\xff\xd8jpeg", meta
+
+    monkeypatch.setattr(srv, "_grab_env", grab)
+    _fake_tesseract(monkeypatch)
+    srv.text_find("Send", window="0xa1")
+    assert fresh == ["0xa1"]
+
+
+def test_text_find_validates_its_thresholds():
+    with pytest.raises(ValueError, match="min_confidence"):
+        srv.text_find("Send", min_confidence=-1)
+    with pytest.raises(ValueError, match="limit"):
+        srv.text_find("Send", limit=0)
 
 
 def test_text_find_reuses_an_existing_shots_pixels(monkeypatch):

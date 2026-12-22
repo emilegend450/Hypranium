@@ -5,10 +5,11 @@ clickable point as-is, and the result names the shot it came from.
 
 The TSV parsing, the word and phrase matching and the page-segmentation
 choice are ported from deskwright
-(https://github.com/tristanmuzzu/deskwright), Apache-2.0, Copyright (c)
-tristanmuzzu. Modified for hypranium: the image is read from stdin, small
-captures are upscaled through ImageMagick instead of Pillow, and the boxes
-map through a shot instead of a capture origin.
+(https://github.com/tristanmuzzu/deskwright), Apache-2.0, Copyright 2026
+deskwright contributors (upstream ships no NOTICE file; the license text is
+in THIRD_PARTY_NOTICES.md). Modified for hypranium: the image is read from
+stdin, small captures are upscaled through ImageMagick instead of Pillow,
+and the boxes map through a shot instead of a capture origin.
 """
 
 from __future__ import annotations
@@ -86,7 +87,7 @@ def _upscale(data: bytes, size: tuple[int, int]) -> tuple[bytes, float]:
             [exe, "-", "-resize", "200%", "png:-"],
             input=data, capture_output=True, timeout=10,
         )
-    except subprocess.TimeoutExpired:
+    except (OSError, subprocess.TimeoutExpired):
         return data, 1.0
     if proc.returncode != 0 or not proc.stdout:
         return data, 1.0
@@ -109,6 +110,8 @@ def read(data: bytes, psm: int = PSM_REGION, min_confidence: int = MIN_CONFIDENC
         )
     except subprocess.TimeoutExpired:
         raise OcrError(f"tesseract did not finish within {TIMEOUT_S}s") from None
+    except OSError as exc:
+        raise OcrError(f"could not run tesseract: {exc}") from None
     if proc.returncode != 0:
         raise OcrError(
             f"tesseract failed: {proc.stderr.decode(errors='replace').strip()[:300]}"
@@ -123,13 +126,13 @@ def read(data: bytes, psm: int = PSM_REGION, min_confidence: int = MIN_CONFIDENC
 
 def match(words: list[dict[str, Any]], needle: str,
           exact: bool = False) -> list[dict[str, Any]]:
-    """Single words containing the needle (an exact word with `exact`), and
-    for a multi-word needle, runs of consecutive words on one line, as one
-    box per run."""
-    wanted = needle if exact else needle.lower()
+    """Single words containing the needle, or exactly the needle with
+    `exact` -- matching ignores case either way -- and for a multi-word
+    needle, runs of consecutive words on one line, as one box per run."""
+    wanted = needle.lower()
 
     def norm(s: str) -> str:
-        return s if exact else s.lower()
+        return s.lower()
 
     hits = [dict(w) for w in words
             if norm(w["text"]) == wanted or (not exact and wanted in norm(w["text"]))]
@@ -171,22 +174,27 @@ def locate(sh: shots.Shot, words: list[dict[str, Any]], needle: str,
     return out
 
 
-def find(sh: shots.Shot, data: bytes, needle: str, min_confidence: int = 0,
-         exact: bool = False, limit: int = 0) -> dict[str, Any]:
+def find(sh: shots.Shot, data: bytes, needle: str, min_confidence: int | None = None,
+         exact: bool = False, limit: int | None = None) -> dict[str, Any]:
     """OCR the image of shot `sh` for `needle`: its matches in global
     coordinates, and the shot id they map to. Kind picks the page
-    segmentation: a monitor is a whole desktop, a window or region one block."""
+    segmentation: a monitor is a whole desktop, a window or region one block.
+    None keeps the defaults (MIN_CONFIDENCE, LIMIT); 0 is a real threshold."""
     needle = needle.strip()
     if not needle:
         raise OcrError("text is required: the visible string to look for")
     psm = PSM_SCREEN if sh.kind == "monitor" else PSM_REGION
-    words = read(data, psm, min_confidence or MIN_CONFIDENCE, size=sh.image)
+    threshold = MIN_CONFIDENCE if min_confidence is None else min_confidence
+    cap = LIMIT if limit is None else limit
+    if cap < 1:
+        raise ValueError(f"limit must be 1 or more, not {cap}")
+    words = read(data, psm, threshold, size=sh.image)
     results = locate(sh, words, needle, exact)
     out: dict[str, Any] = {
         "shot": sh.id,
         "query": needle,
         "matches": len(results),
-        "results": results[:max(1, limit or LIMIT)],
+        "results": results[:cap],
         "words_read": len(words),
     }
     if not results:

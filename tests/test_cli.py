@@ -138,6 +138,18 @@ def test_check_deps_reports_missing(monkeypatch):
     assert not ok and "grim" in detail and "wtype" in detail
 
 
+def test_check_ocr_says_when_tesseract_is_missing(monkeypatch):
+    monkeypatch.setattr(cli.shutil, "which", lambda t: None)
+    ok, detail = cli._check_ocr()
+    assert not ok and "tesseract" in detail
+
+
+def test_check_ocr_finds_tesseract(monkeypatch):
+    monkeypatch.setattr(cli.shutil, "which", lambda t: f"/usr/bin/{t}")
+    ok, detail = cli._check_ocr()
+    assert ok and "/usr/bin/tesseract" in detail
+
+
 def test_doctor_never_crashes_on_broken_check(monkeypatch, capsys):
     def boom():
         raise RuntimeError("kaput")

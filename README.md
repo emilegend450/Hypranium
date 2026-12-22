@@ -4,6 +4,8 @@ Computer use for AI agents on Hyprland - one repo, deeply integrated, no GNOME, 
 
 A **hypruse**-based fork that ports **deskwright**'s interaction depth to Hyprland, plus a nested agent-owned desktop, browser control, OCR and recording.
 
+Runs on Hyprland with `grim` and `wtype`; OCR (`text_find`) also needs `tesseract-ocr`.
+
 ## Goals
 
 - One repository that gives an agent deskwright-grade control of a Hyprland desktop.

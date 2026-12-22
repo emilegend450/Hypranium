@@ -475,9 +475,9 @@ def text_find(
     window: str = "",
     region: str = "",
     shot: str = "",
-    min_confidence: int = 0,
+    min_confidence: int | None = None,
     exact: bool = False,
-    limit: int = 0,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     """OCR: where visible text is on screen, for an app with no accessibility
     tree (Chrome, Electron, Qt, canvas). Captures the focused monitor, a
@@ -485,11 +485,16 @@ def text_find(
     existing `shot` id (captured again when its pixels are not kept), and
     returns each match's text, confidence, bounding `bounds` and centre
     `click_at` in GLOBAL logical coordinates, plus the `shot` id they map
-    to. `exact` keeps whole words only; a phrase matches consecutive words
-    on one line. `min_confidence` (default 55) drops noisy reads, `limit`
-    caps results (default 10). OCR misses icon-only and low-contrast text:
-    ui_tree is surer when the app has a tree."""
+    to. Matching ignores case; `exact` keeps whole words only, and a phrase
+    matches consecutive words on one line. `min_confidence` (default 55)
+    drops noisy reads, `limit` caps results (default 10). OCR misses
+    icon-only and low-contrast text: ui_tree is surer when the app has a
+    tree."""
     safety.touch("text_find")
+    if min_confidence is not None and min_confidence < 0:
+        raise ValueError("min_confidence must be 0 or more")
+    if limit is not None and limit < 1:
+        raise ValueError("limit must be 1 or more")
     if shot:
         if window or region:
             raise ValueError("pass shot OR window/region, not both")
@@ -499,23 +504,23 @@ def text_find(
             raise trust.TrustError(f"{problem.text}; take a new screenshot")
         ref = shots.reference(sh.id)
         if ref is not None:
-            data = ocr.ppm(*ref)
+            return ocr.find(sh, ocr.ppm(*ref), text, min_confidence, exact, limit)
+        # no kept pixels (read-only mode keeps none): capture the shot's
+        # own target again, which a read-only session may do
+        if sh.window:
+            window = sh.window
         else:
-            # no kept pixels (read-only mode keeps none): capture the shot's
-            # own target again, which a read-only session may do
-            if sh.window:
-                data, meta = _grab_env(window=sh.window)
-            else:
-                x, y = (round(v) for v in sh.origin)
-                w, h = (round(v) for v in sh.size)
-                data, meta = _grab_env(region=f"{x},{y},{w}x{h}")
-            _register_shot(meta)
-            sh = shots.get(meta["shot"])  # map through the fresh transform
-    else:
-        data, meta = _grab_env(window, region)
-        _register_shot(meta)
-        sh = shots.get(meta["shot"])
-    return ocr.find(sh, data, text, min_confidence, exact, limit)
+            x, y = (round(v) for v in sh.origin)
+            w, h = (round(v) for v in sh.size)
+            region = f"{x},{y},{w}x{h}"
+    if window:
+        with contextlib.suppress(Exception):  # the capture says what is wrong with it
+            _freshen(_resolve_window(window))
+    data, meta = _grab_env(window, region)
+    _register_shot(meta)
+    trust.notify_capture()  # HYPRANIUM_MARK: flash an on-screen notice, rate-limited
+    trust.remember_seat()  # a fresh capture re-arms the strict seat guard
+    return ocr.find(shots.get(meta["shot"]), data, text, min_confidence, exact, limit)
 
 
 def _resolve_window(window: str) -> dict[str, Any]:

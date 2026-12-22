@@ -13,8 +13,8 @@ description: >
   the terminal". Not for editing Hyprland or Omarchy config files (use the
   omarchy skill), and not for web pages when a browser tool is available.
 license: MIT
-compatibility: Linux with a running Hyprland session and the hypranium CLI on PATH (AUR hypranium, uv tool install hypranium, or pipx install hypranium). Needs grim and wtype; ui, marks and click_ui need an AT-SPI bus; marks needs imagemagick.
-allowed-tools: Bash(hypranium doctor:*) Bash(hypranium desktop:*) Bash(hypranium screenshot:*) Bash(hypranium zoom:*) Bash(hypranium ui:*) Bash(hypranium marks:*) Bash(hypranium binds:*) Bash(hypranium wait_for:*) Bash(hypranium wait-for:*) Bash(hypranium --help) Read
+compatibility: Linux with a running Hyprland session and the hypranium CLI on PATH (AUR hypranium, uv tool install hypranium, or pipx install hypranium). Needs grim and wtype; ui, marks and click_ui need an AT-SPI bus; marks needs imagemagick; text_find needs tesseract-ocr.
+allowed-tools: Bash(hypranium doctor:*) Bash(hypranium desktop:*) Bash(hypranium screenshot:*) Bash(hypranium zoom:*) Bash(hypranium text_find:*) Bash(hypranium ui:*) Bash(hypranium marks:*) Bash(hypranium binds:*) Bash(hypranium wait_for:*) Bash(hypranium wait-for:*) Bash(hypranium --help) Read
 metadata:
   author: IlyasKhallouki
   version: "0.1.0"
@@ -53,6 +53,7 @@ they are visible; screenshot when visibility matters.
 | read a form's state, list what is clickable | `hypranium ui --window ADDR [--name N]` | a few hundred exact tokens, no image |
 | see the clickable controls numbered | `hypranium marks --window ADDR`, then `hypranium click_ui --mark N` | numbered screenshot plus legend |
 | look at what the tree cannot name (terminal, canvas, Electron/Chrome without the a11y flag) | `hypranium screenshot --window ADDR`, then `hypranium zoom X Y --shot sN` | coarse to fine, in the image's own pixels |
+| find a string on screen without an image | `hypranium text_find "Save" --window ADDR` | tesseract reads the capture; global boxes per match |
 | click, drag or scroll at a point | `hypranium pointer click X Y --shot sN` | last resort, only after zoom; refused with a fresh capture when the window moved |
 | type text, press an app shortcut | `hypranium keyboard type TEXT --window ADDR`, `hypranium keyboard key ctrl+s --window ADDR` | `--window` aims the keys, in the background on any window but the human's |
 | run a compositor keybind (super+...) | `hypranium binds`, then `hypranium use_bind SUPER+F` | `keyboard` never runs a compositor bind |

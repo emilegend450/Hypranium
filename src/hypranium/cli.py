@@ -143,6 +143,17 @@ def _check_screenshot() -> tuple[bool, str]:
     return True, f"grim capture ok on {m.get('name', 'the focused monitor')} ({len(data)} bytes)"
 
 
+def _check_ocr() -> tuple[bool, str]:
+    """tesseract is what text_find reads the screen with; every other tool
+    works without it, but an agent reaching for OCR should know first."""
+    from hypranium import ocr
+
+    if not ocr.available():
+        return False, ("tesseract not found; text_find needs tesseract-ocr "
+                       "(install via your package manager)")
+    return True, f"tesseract found ({shutil.which('tesseract')})"
+
+
 def _window_capture_note() -> tuple[bool, str]:
     """Informational: grim -T (grim 1.5+) is what lets a window screenshot
     capture the window itself; without it, window screenshots crop the
@@ -355,6 +366,7 @@ CHECKS = (
     ("events", _check_events),
     ("pointer", _check_pointer),
     ("screenshot", _check_screenshot),
+    ("ocr", _check_ocr),
     ("window shots", _window_capture_note),
     ("accessibility", _check_accessibility),
     ("chromium", _chromium_note),
