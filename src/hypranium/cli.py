@@ -40,7 +40,7 @@ from hypranium import env
 
 DESKTOP_CONFIG = Path.home() / ".config" / "Claude" / "claude_desktop_config.json"
 
-README_TROUBLESHOOTING = "https://github.com/IlyasKhallouki/hypranium#troubleshooting"
+README_TROUBLESHOOTING = "https://github.com/emilegend450/Hypranium#troubleshooting"
 
 
 def server_command() -> list[str]:

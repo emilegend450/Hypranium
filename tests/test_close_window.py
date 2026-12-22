@@ -85,7 +85,7 @@ def test_close_window_reports_a_window_that_would_not_close(monkeypatch):
     assert "still open" in out and "0xdead" in out
     # it was open when the wait ended, which is not a reason to close it
     # again: the line sends the agent to look before it retries (#11)
-    assert "may still be closing" in out and "desktop()" in out
+    assert "may still be closing" in out and "desktop_state" in out
 
 
 def test_close_window_without_socket_fires_and_forgets(monkeypatch):

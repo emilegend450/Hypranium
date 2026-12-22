@@ -16,10 +16,8 @@
     "mcp",
     "desktop-automation"
   ],
-  "icon": "./assets/icon.png",
   "documentationUrl": "https://github.com/emilegend450/Hypranium#readme",
   "supportUrl": "https://github.com/emilegend450/Hypranium/issues",
-  "privacyPolicyUrl": "https://github.com/emilegend450/Hypranium/blob/main/PRIVACY.md",
   "mcpServers": {
     "hypranium": {
       "command": "uv",

@@ -126,7 +126,8 @@ def test_a_tiled_window_is_refused_with_the_way_to_float_it(desk, action, kwargs
                                             (True, "fullscreen")])
 def test_a_fullscreen_or_maximized_window_is_refused(desk, mode, undo):
     desk["clients"][0]["fullscreen"] = mode
-    with pytest.raises(ValueError, match=rf"hypr\(action='{undo}', target='0xabc'\)"):
+    with pytest.raises(ValueError,
+                       match=rf"window_act\(action='{undo}', target='0xabc'\)"):
         srv.hypr("place_window", target="0xabc", x=100, y=50)
     assert desk["dispatch"] == []
 

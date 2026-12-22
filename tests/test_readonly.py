@@ -76,10 +76,11 @@ def test_clipboard_is_double_gated(reloaded, monkeypatch):
     assert "clipboard_io" not in _tool_names(reloaded(None))
 
 
-# every acting tool name, as a word (so "launchers" does not match "app_launch")
+# every acting tool name, old (the CLI verbs) or new (the MCP tools), as a
+# word (so "launchers" does not match "app_launch")
 _ACT_REF = re.compile(
-    r"\b(pointer_act|key_act|ui_act|window_act|workspace_act|app_launch|use_bind|sequence"
-    r"|clipboard_io)\b"
+    r"\b(pointer|keyboard|click_ui|hypr|launch|use_bind|sequence|clipboard"
+    r"|pointer_act|key_act|ui_act|window_act|workspace_act|app_launch|clipboard_io)\b"
 )
 
 
@@ -115,7 +116,9 @@ def test_readonly_marks_hint_does_not_advertise_click_ui(reloaded, monkeypatch):
     monkeypatch.setattr(module, "_draw_marks", lambda *a: None)  # legend-only path
     out = module.marks(window="0xa")
     legend_json = out[-1].text
-    assert "ui_act" not in legend_json
+    assert "click_ui" not in legend_json  # the CLI verb
+    assert "ui_act" not in legend_json  # and the MCP name
+
 
 
 def test_full_mode_docstrings_still_reference_acting_tools(reloaded):

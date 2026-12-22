@@ -24,8 +24,13 @@ from hypranium import env
 
 def mode() -> str:
     """This process's session: 'nested' (an agent-owned desktop, PRD section
-    6) or 'live' (attached to the human's). Live unless told otherwise."""
-    return "nested" if env.get("SESSION", "live").strip().lower() == "nested" else "live"
+    6) or 'live' (attached to the human's). Live unless told otherwise:
+    nothing nested exists yet, so hiding the indicator by default would be
+    dishonest while the agent really touches the host desktop. M2 flips the
+    default to nested when the nested launcher lands. 'nested-window' is the
+    visible nested mode, and counts as nested too."""
+    what = env.get("SESSION", "live").strip().lower()
+    return "nested" if what in ("nested", "nested-window") else "live"
 
 
 def _runtime_dir() -> Path:

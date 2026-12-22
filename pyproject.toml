@@ -5,7 +5,7 @@ description = "Computer use for Hyprland: semantic desktop state over IPC plus v
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 authors = [{ name = "Emilio (emilegend450)" }]
 keywords = ["hyprland", "mcp", "wayland", "computer-use", "automation", "ai-agents", "claude"]
 classifiers = [
@@ -44,7 +44,7 @@ include = [
     "/src/hypranium", "/skills/hypranium", "/tests", "/server.json",
     "/README.md", "/LICENSE", "/THIRD_PARTY_NOTICES.md",
     # the tests read these, and downstream packages run the tests from the sdist (#14)
-    "/uv.lock", "/waybar/hypranium-status.sh",
+    "/uv.lock", "/waybar/hypranium-status.sh", "/waybar/hypranium-beacon.sh",
 ]
 
 [dependency-groups]

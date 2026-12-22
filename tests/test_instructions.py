@@ -50,6 +50,17 @@ def test_instructions_fit_in_every_mode(reload_with, readonly, background, dryru
     assert len(text) <= BUDGET, f"{len(text)} characters"
 
 
+def test_shared_messages_name_the_tool_of_the_surface(monkeypatch):
+    # the CLI kept the old verb names, the MCP registry exposes the new ones
+    monkeypatch.setattr(srv, "_plain_blocks", False)
+    assert srv._name("click_ui") == "ui_act"
+    assert srv._hypr_name("workspace") == "workspace_act"
+    assert srv._hypr_name("focus_window") == "window_act"
+    monkeypatch.setattr(srv, "_plain_blocks", True)
+    assert srv._name("click_ui") == "click_ui"
+    assert srv._hypr_name("workspace") == "hypr"
+
+
 def test_instructions_open_with_what_an_agent_searches_for(reload_with):
     text = reload_with({})._instructions
     assert text.startswith("hypranium: computer use on the live Hyprland desktop.")

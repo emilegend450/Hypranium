@@ -237,7 +237,7 @@ def _find_window(window: str, clients: list[dict[str, Any]], active: str | None)
         if c.get("address") == target:
             return c
     raise CaptureRefused(
-        f"window {target!r} not found, call desktop() for current addresses"
+        f"window {target!r} not found, read the desktop state for current addresses"
     )
 
 
@@ -316,19 +316,19 @@ def _readonly() -> bool:
 
 
 def _bring_forward(c: dict[str, Any], reason: str = "") -> str:
-    """How to get a window on screen, naming only tools that exist: read-only
-    mode registers no `hypr`. A floating window off every monitor has to be
-    moved; focusing it does not."""
+    """How to get a window on screen, naming only what exists: read-only
+    mode registers no acting tools, so it asks the human instead. A floating
+    window off every monitor has to be moved; focusing it does not."""
     if reason.startswith("it sits off every monitor"):
         if _readonly():
             return "it has to be moved on screen, so ask the human to move it"
         return (
-            "it has to be moved on screen: hypr(action='center_window', "
-            f"target='{c['address']}') brings it back, or ask the human to move it"
+            "it has to be moved on screen: the center_window action "
+            f"(target='{c['address']}') brings it back, or ask the human to move it"
         )
     if _readonly():
         return "ask the human to bring it on screen"
-    return (f"bring it on screen with hypr(action='focus_window', target='{c['address']}'), "
+    return (f"bring it on screen with the focus_window action (target='{c['address']}'), "
             "which takes over the human's screen")
 
 
@@ -337,9 +337,10 @@ def _hidden_hint(c: dict[str, Any], reason: str, see: str) -> str:
     work on it where it is and leave the human's screen alone, then, for
     `see` (what the pixels are wanted for), bringing it forward."""
     if _readonly():
-        return f"Read its controls with ui; {see}, {_bring_forward(c, reason)}"
-    return (f"Act on it where it is with click_ui and keyboard(window='{c['address']}'), "
-            f"which leave the human's screen alone; {see}, {_bring_forward(c, reason)}")
+        return f"Read its controls with the ui tree; {see}, {_bring_forward(c, reason)}"
+    return (f"Act on it where it is with the ui action and key input "
+            f"(window='{c['address']}'), which leave the human's screen alone; "
+            f"{see}, {_bring_forward(c, reason)}")
 
 
 def _not_shown(

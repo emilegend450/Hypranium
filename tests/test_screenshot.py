@@ -354,7 +354,7 @@ def test_an_xwayland_app_with_its_own_popup_open_is_cropped_from_the_screen(monk
 def test_hidden_window_hints_never_promise_the_old_coordinates(monkeypatch):
     _scene(monkeypatch, [SHOWN, HIDDEN])
     _, meta = screenshot.capture(window="0xb")
-    assert "capture again" in meta["note"] and "click_ui" in meta["note"]
+    assert "capture again" in meta["note"] and "ui action" in meta["note"]
     _, shown = screenshot.capture(window="0xa")
     assert "note" not in shown and "coords" not in shown
 
@@ -375,13 +375,13 @@ def test_a_hidden_window_hint_offers_the_background_tools_before_focus(monkeypat
     _scene(monkeypatch, [SHOWN, HIDDEN])
     _, meta = screenshot.capture(window="0xb")
     note = meta["note"]
-    assert "click_ui and keyboard(window='0xb')" in note
-    assert note.index("click_ui") < note.index("focus_window")
+    assert "the ui action and key input (window='0xb')" in note
+    assert note.index("ui action") < note.index("focus_window")
     assert "takes over the human's screen" in note and "coords" not in meta
     with pytest.raises(screenshot.ScreenshotError) as e:
         screenshot.zoom_region(100, 100, window="0xb")
     msg = str(e.value)
-    assert msg.index("click_ui") < msg.index("focus_window")
+    assert msg.index("ui action") < msg.index("focus_window")
     assert "takes over the human's screen" in msg
 
 
@@ -389,11 +389,11 @@ def test_read_only_hints_do_not_name_tools_that_are_not_there(monkeypatch):
     monkeypatch.setenv("HYPRANIUM_READONLY", "1")
     _scene(monkeypatch, [SHOWN, HIDDEN])
     _, meta = screenshot.capture(window="0xb")
-    assert "hypr(" not in meta["note"] and "ask the human" in meta["note"]
-    assert "click_ui" not in meta["note"]
+    assert "focus_window" not in meta["note"] and "ask the human" in meta["note"]
+    assert "ui action" not in meta["note"]
     with pytest.raises(screenshot.ScreenshotError) as e:
         screenshot.zoom_region(100, 100, window="0xb")
-    assert "hypr(" not in str(e.value) and "ask the human" in str(e.value)
+    assert "focus_window" not in str(e.value) and "ask the human" in str(e.value)
 
 
 def test_a_floating_window_off_every_monitor_is_brought_back_with_center_window():
@@ -401,7 +401,7 @@ def test_a_floating_window_off_every_monitor_is_brought_back_with_center_window(
     # windows it would tile among
     reason = "it sits off every monitor, and focusing does not move it"
     hint = screenshot._bring_forward({"address": "0xo"}, reason)
-    assert "hypr(action='center_window', target='0xo')" in hint
+    assert "center_window action (target='0xo')" in hint
     assert "toggle_floating" not in hint
 
 

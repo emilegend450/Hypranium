@@ -445,7 +445,7 @@ def test_the_scratchpad_refusal_names_the_action_that_hides_it(monkeypatch, pad)
     mons = [dict(MONS[0], specialWorkspace=pad), MONS[1]]
     monkeypatch.setattr(srv.trust, "_click_scene", lambda: (mons, []))
     with pytest.raises(srv.trust.TrustError,
-                       match=r"hypr\(action='toggle_special', workspace='special:term'\)"):
+                       match=r"toggle_special on workspace 'special:term'"):
         _check(target, x=1800, y=300)
 
 
@@ -568,7 +568,7 @@ def test_marks_of_a_gtk4_window_say_a_number_can_sit_beside_its_control(wired, m
     monkeypatch.setattr(srv, "_draw_marks", lambda *a: b"M")
     monkeypatch.setattr(srv, "_package", lambda data, meta: [])
     tail = json.loads(srv.marks()[-1].text)
-    assert tail["note"] == srv._GTK4_MARKS_NOTE and "click_ui(mark=N)" in tail["note"]
+    assert tail["note"] == srv._GTK4_MARKS_NOTE and "ui_act(mark=N)" in tail["note"]
     assert "note" not in json.loads(srv.marks()[-1].text)  # once per window a session
 
 

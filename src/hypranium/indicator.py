@@ -3,7 +3,10 @@
 $XDG_RUNTIME_DIR/hypranium/state.json:
 
     {"mode": "live|nested", "state": "idle|observing|controlling|waiting",
-     "tool": "...", "since": "<ISO8601>"}
+     "tool": "...", "pid": 1234, "since": "<ISO8601>"}
+
+`pid` is the server's, so the bar can tell a live state from what an
+unclean exit left behind (the module hides a dead one).
 
 Only a live session writes it. A nested session (HYPRANIUM_SESSION=nested,
 PRD section 6) is an agent-owned desktop the human is not looking at, so
@@ -32,14 +35,16 @@ STATES = ("idle", "observing", "controlling", "waiting")
 # already be inside update(), and a plain lock would hang the shutdown
 _lock = threading.RLock()
 _enabled = False  # only a serving MCP server writes: never a test or a verb
-_current: tuple[str, str] | None = None  # (state, tool) last written
+_last_state = ""  # the state last written, for keeping `since`
 _since = ""
 
 
 def enable() -> None:
-    """The MCP server is starting: from here its dispatch writes the file."""
+    """The MCP server is starting: from here its dispatch writes the file,
+    starting idle (a file an unclean exit left mid-action is stale)."""
     global _enabled
     _enabled = True
+    update("idle")
 
 
 def state_path() -> Path:
@@ -50,16 +55,17 @@ def update(state: str, tool: str = "") -> None:
     """Record what the agent is doing. A no-op outside a live serving
     session; `since` is when the current state began, kept across writes of
     the same state."""
-    global _current, _since
+    global _last_state, _since
     if state not in STATES:
         raise ValueError(f"unknown indicator state {state!r}: {'|'.join(STATES)}")
     if not _enabled or session.mode() == "nested":
         return
     with _lock:
-        if _current != (state, tool):
-            _current = (state, tool)
+        if state != _last_state:
+            _last_state = state
             _since = datetime.now(UTC).isoformat(timespec="seconds")
-        payload = {"mode": session.mode(), "state": state, "tool": tool, "since": _since}
+        payload = {"mode": session.mode(), "state": state, "tool": tool,
+                   "pid": os.getpid(), "since": _since}
         path = state_path()
         with contextlib.suppress(OSError):
             path.parent.mkdir(parents=True, exist_ok=True)

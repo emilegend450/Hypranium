@@ -780,7 +780,7 @@ def test_an_xwayland_chooser_gets_no_return_after_the_path(chooser, monkeypatch)
         with pytest.raises(srv.trust.TrustError, match="so the Return after the path could "
                            "land in the human's window, so it cannot be done in the background: "
                            "type the path without its trailing newline, then press the "
-                           "chooser's Open button with click_ui"):
+                           "chooser's Open button with ui_act"):
             srv.keyboard("type", text=PATH + "\n", window="0xa")
     assert chooser["shortcuts"] == [] and chooser["set"] == []
     # the path alone still goes in whole, through accessibility and no key
@@ -809,7 +809,7 @@ def test_pointer_over_another_window_is_refused_in_automatic_mode(wired_bg):
 
 def test_the_refusal_points_at_click_ui(wired_bg):
     wired_bg["window_at_point"] = "0xa"
-    with pytest.raises(srv.trust.TrustError, match="click_ui"):
+    with pytest.raises(srv.trust.TrustError, match="ui_act"):
         srv.pointer("click", x=100, y=100)
 
 
@@ -1045,7 +1045,7 @@ def test_ui_of_a_hidden_window_says_its_points_are_not_on_screen(wired_bg, monke
     out = srv.ui(window="0xa")
     note = out[-1]["note"]
     assert note.startswith("0xa is not on screen (its workspace is not on any monitor)")
-    assert "click_ui" in note and "pointer" in note
+    assert "ui_act" in note and "pointer" in note
 
 
 def test_ui_of_a_shown_window_has_no_note(wired_bg, monkeypatch):

@@ -28,4 +28,17 @@ Apache-2.0 notices are kept on any ported deskwright file. This project is MIT.
 
 ## Status
 
-Pre-alpha scaffold. No product code yet. The plan lives in [docs/PRD.md](docs/PRD.md).
+Foundation milestone: the hypruse 0.17.0 base is imported and renamed to
+hypranium (MIT - see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)), the PRD
+tool names are registered, and the live-desktop activity indicator is wired
+into the server and the Waybar module. Nested desktop, OCR, browser and
+recording tools land in later milestones. The plan lives in
+[docs/PRD.md](docs/PRD.md).
+
+## Sessions
+
+`HYPRANIUM_SESSION=live` (the default) is the human's own desktop.
+`HYPRANIUM_SESSION=nested` or `nested-window` is an agent-owned desktop, which
+writes no activity indicator because the human is not looking at it; the
+nested launcher lands in M2. The old `HYPRUSE_*` environment names are still
+accepted as a fallback.

@@ -62,7 +62,7 @@ def test_ui_no_a11y_bus_is_friendly(wired):
 
     wired.setattr(srv.a11y, "connect", boom)
     out = srv.ui(window="0xw")
-    assert isinstance(out, str) and "screenshot + zoom" in out
+    assert isinstance(out, str) and "screen_shot + screen_zoom" in out
 
 
 def test_ui_app_without_tree_is_friendly(wired):
@@ -123,7 +123,7 @@ def test_a_hidden_window_note_is_one_short_line(wired, monkeypatch):
     monkeypatch.setattr(srv.hyprctl, "batch_query", lambda cmds: [[], []])
     note = srv.ui(window="0xw")[-1]["note"]
     assert note == ("0xw is not on screen (no monitor is showing its workspace 99): use "
-                    "click_ui; a pointer at these points hits what is on screen")
+                    "ui_act; a pointer at these points hits what is on screen")
     assert "note" not in srv.ui(window="0xw")[-1]  # once per window a session
     monkeypatch.setattr(srv, "_hidden_noted", set())
     monkeypatch.setattr(srv, "READONLY", True)  # no click_ui to offer there
@@ -167,7 +167,7 @@ def test_ui_mid_walk_error_falls_back(wired):
 
     wired.setattr(srv.a11y, "app_for_pid", boom)
     out = srv.ui(window="0xw")
-    assert isinstance(out, str) and "screenshot + zoom" in out
+    assert isinstance(out, str) and "screen_shot + screen_zoom" in out
 
 
 def test_resolve_window_errors(monkeypatch):
@@ -207,7 +207,7 @@ def test_ui_says_when_more_elements_follow_and_how_to_read_them(tree):
     assert tree["asked"] == [srv.UI_PAGE + 1]
     assert [e["name"] for e in out if "name" in e] == [f"B{i}" for i in range(srv.UI_PAGE)]
     assert out[-1] == {"note": f"showing elements 0 to {srv.UI_PAGE - 1}; more follow, "
-                               f"call ui again with offset={srv.UI_PAGE}"}
+                               f"call ui_tree again with offset={srv.UI_PAGE}"}
 
 
 def test_ui_offset_reads_the_next_page(tree):
@@ -252,7 +252,7 @@ def test_a_page_says_how_many_it_left_out_for_lying_outside_the_window(half_outs
     assert out[-1] == {"note": f"showing elements 0 to {srv.UI_PAGE - 1}, {srv.UI_PAGE // 2} "
                                "of them left out because they lie outside the window "
                                "(scrolled out of view, or never laid out); more follow, call "
-                               f"ui again with offset={srv.UI_PAGE}"}
+                               f"ui_tree again with offset={srv.UI_PAGE}"}
 
 
 def test_an_empty_page_says_its_elements_lay_outside_and_more_may_have_controls(half_outside):
@@ -262,7 +262,7 @@ def test_an_empty_page_says_its_elements_lay_outside_and_more_may_have_controls(
         f"no actionable elements in yad from offset {2 * srv.UI_PAGE}: all {srv.UI_PAGE} "
         f"elements there ({2 * srv.UI_PAGE} to {3 * srv.UI_PAGE - 1}) lie outside the window "
         "(scrolled out of view, or never laid out); more follow and may still have controls, "
-        f"call ui again with offset={3 * srv.UI_PAGE}"
+        f"call ui_tree again with offset={3 * srv.UI_PAGE}"
     )
 
 
@@ -397,7 +397,7 @@ def gtk(wired, monkeypatch):
 def test_a_gtk4_window_says_once_that_its_points_sit_off_its_controls(gtk):
     out = srv.ui(window="0xw")
     assert out[-1] == {"note": srv._GTK4_NOTE}
-    assert "25 px up and left" in srv._GTK4_NOTE and "click_ui" in srv._GTK4_NOTE
+    assert "25 px up and left" in srv._GTK4_NOTE and "ui_act" in srv._GTK4_NOTE
     assert "note" not in srv.ui(window="0xw")[-1]  # once per window a session
 
 

@@ -278,7 +278,7 @@ def test_a_long_text_reads_back_by_the_head_ui_shows(web):
 def test_typed_over_text_the_app_changed_or_ignored_says_so(web):
     web["after"] = "Berlin, Germany"  # an autocomplete
     assert srv.click_ui(name="Name", window="0xa", text="Berlin").endswith(
-        "; the field holds other text than given; read it with ui")
+        "; the field holds other text than given; read it with ui_tree")
     web["value"], web["after"] = "old", "old"
     assert srv.click_ui(name="Name", window="0xa", text="Berlin").endswith("; no change seen")
 
@@ -352,7 +352,7 @@ def test_under_the_guarantee_a_refusal_says_to_ask_the_human(web, monkeypatch):
     with pytest.raises(srv.trust.TrustError, match="ask the human; HYPRANIUM_BACKGROUND is set"):
         srv.click_ui(name="Name", window="0xa", text="Berlin")
     monkeypatch.delenv("HYPRANIUM_BACKGROUND")
-    with pytest.raises(srv.trust.TrustError, match="click_ui it with background=false"):
+    with pytest.raises(srv.trust.TrustError, match="ui_act it with background=false"):
         srv.click_ui(name="Name", window="0xa", text="Berlin")
 
 
@@ -370,7 +370,7 @@ def test_a_dry_run_of_typing_over_names_the_method_and_refuses_alike(web, monkey
 
 def test_a_control_that_is_no_field_is_still_refused_as_before(web):
     web["field_role"] = None
-    with pytest.raises(ValueError, match="no editable text to replace; click_ui it"):
+    with pytest.raises(ValueError, match="no editable text to replace; ui_act it"):
         srv.click_ui(name="Name", window="0xa", text="x")
     assert web["grabbed"] == [] and web["keys"] == []
 

@@ -16,8 +16,8 @@ Copy the script and make it executable:
 
 ```sh
 mkdir -p ~/.config/waybar/scripts
-cp hypranium-status.sh ~/.config/waybar/scripts/
-chmod +x ~/.config/waybar/scripts/hypranium-status.sh
+cp hypranium-status.sh hypranium-beacon.sh ~/.config/waybar/scripts/
+chmod +x ~/.config/waybar/scripts/hypranium-status.sh ~/.config/waybar/scripts/hypranium-beacon.sh
 ```
 
 Add the module to your Waybar config (needs `jq`):

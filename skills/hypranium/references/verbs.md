@@ -2,8 +2,11 @@
 
 `hypranium --help` lists every verb and `hypranium <verb> [<action>] --help` is
 the ground truth for its flags; this file mirrors that contract so you can
-read it without running anything. Verbs are the MCP tool names verbatim; `click_ui`,
-`use_bind` and `wait_for` also accept `click-ui`, `use-bind` and `wait-for`.
+read it without running anything. The verbs are the CLI names; the MCP server
+exposes the same capabilities under its own tool names (`desktop_state` for
+`desktop`, `ui_tree` for `ui`, `window_act`/`workspace_act` for `hypr`, and so on).
+`click_ui`, `use_bind` and `wait_for` also accept `click-ui`, `use-bind` and
+`wait-for`.
 Bare `hypranium` (or `hypranium serve`) runs the MCP stdio server instead.
 
 ## Contents

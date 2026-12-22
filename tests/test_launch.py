@@ -99,7 +99,7 @@ def test_launch_timeout_message_mentions_single_instance(monkeypatch, no_sleep):
     out = server.launch("slowapp", workspace="2", wait_s=8)
     assert isinstance(out, str)
     assert "single-instance" in out
-    assert "desktop()" in out
+    assert "desktop_state" in out
 
 
 def test_launch_wait_s_clamped(monkeypatch, no_sleep):

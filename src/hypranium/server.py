@@ -47,6 +47,22 @@ from hypranium import clipboard as clip
 from hypranium import input as hinput
 from hypranium import screenshot as shot
 
+# The MCP tool names (PRD section 7). The functions keep the CLI's verb
+# names, since `hypranium <verb>` calls them by name (verbs.run); a tool with
+# no entry registers under its function name.
+_TOOL_NAMES = {
+    "desktop": "desktop_state",
+    "screenshot": "screen_shot",
+    "zoom": "screen_zoom",
+    "ui": "ui_tree",
+    "click_ui": "ui_act",
+    "wait_for": "ui_wait",
+    "pointer": "pointer_act",
+    "keyboard": "key_act",
+    "launch": "app_launch",
+    "clipboard": "clipboard_io",
+}
+
 # The values each tool accepts, as types: the MCP SDK turns a Literal into a
 # JSON-schema enum, so a client rejects a typo before the tool runs.
 Then = Literal["none", "desktop", "screenshot", "ui"]
@@ -57,6 +73,14 @@ HyprAction = Literal[
     "toggle_floating", "toggle_pin", "place_window", "resize_window", "center_window",
     "toggle_special",
 ]
+# the MCP surface splits the hypr verb in two (PRD section 7): window actions
+# and workspace actions, each its own tool over one implementation
+WindowAction = Literal[
+    "focus_window", "close_window", "fullscreen", "maximize", "toggle_floating",
+    "toggle_pin", "place_window", "resize_window", "center_window",
+]
+WorkspaceAction = Literal["workspace", "move_window", "toggle_special"]
+_WORKSPACE_ACTIONS = frozenset(get_args(WorkspaceAction))
 ClipboardAction = Literal["read", "write"]
 WaitEvent = Literal[
     "window_open", "window_close", "workspace", "title_change",
@@ -232,6 +256,21 @@ def use_plain_blocks() -> None:
     """Return Block instead of mcp.types objects from here on (the CLI)."""
     global _plain_blocks
     _plain_blocks = True
+
+
+def _name(tool: str) -> str:
+    """A tool's name on the surface running now: the MCP name the registry
+    exposes, or the CLI verb (verbs.py kept the old names). Messages are
+    shared by both surfaces, so they name tools through this."""
+    return tool if _plain_blocks else _TOOL_NAMES.get(tool, tool)
+
+
+def _hypr_name(action: str) -> str:
+    """The tool that runs one hypr action: the CLI's single `hypr` verb, or
+    the MCP tool the action belongs to."""
+    if _plain_blocks:
+        return "hypr"
+    return "workspace_act" if action in _WORKSPACE_ACTIONS else "window_act"
 
 
 def _dump(obj: Any) -> str:
@@ -475,10 +514,11 @@ def _resolve_window(window: str) -> dict[str, Any]:
     if not window or window == "active":
         target = (hyprctl.query("activewindow") or {}).get("address")
     if not target:
-        raise ValueError("no active window; pass a window address from desktop()")
+        raise ValueError(f"no active window; pass a window address from {_name('desktop')}")
     client = next((c for c in clients if c.get("address") == target), None)
     if client is None:
-        raise ValueError(f"window {target!r} not found, call desktop() for current addresses")
+        raise ValueError(
+            f"window {target!r} not found, call {_name('desktop')} for current addresses")
     return client
 
 
@@ -564,7 +604,7 @@ def _browser(cls: str) -> bool:
 # a page Chromium has loaded but not yet put in its tree (a11y._placeholder),
 # still so after one capture of a hidden window (_wake_hidden)
 _UNDELIVERED = ("the page has not reached the accessibility tree yet: "
-                "wait_for(event='ui') waits for a control on it")
+                f"{_name('wait_for')}(event='ui') waits for a control on it")
 
 
 def _missed(report: dict[str, Any]) -> str:
@@ -778,7 +818,8 @@ def _tree_frame(
     bus = a11y.connect()
     app = a11y.app_for_pid(bus, client.get("pid"), title, tuple(client["size"]))
     if app is None:
-        return f"{cls} exposes no accessibility tree; use screenshot + zoom instead"
+        return (f"{cls} exposes no accessibility tree; use {_name('screenshot')} + "
+                f"{_name('zoom')} instead")
     frame = a11y.window_frame(bus, app[0], app[1], title, tuple(client["size"]))
     # a background press acts on the control itself, and a reading after
     # one must be of this window, not a same-titled one: prove the frame
@@ -823,7 +864,8 @@ def _ui_read(
             report.clear()
             elements, truncated = read()
     except a11y.A11yError as exc:
-        return f"accessibility read failed: {exc}; use screenshot + zoom instead"
+        return (f"accessibility read failed: {exc}; use {_name('screenshot')} + "
+                f"{_name('zoom')} instead")
     more = len(elements) > offset + UI_PAGE
     page = elements[offset:offset + UI_PAGE]
     ax, ay = client["at"]
@@ -854,7 +896,7 @@ def _ui_read(
     # a name filter reads the same elements, so it is no way past the cut
     cut = (f"it stopped after reading {a11y.WALK_BUDGET} elements of a large tree, so "
            f"{'a match' if name else 'more controls'} may lie beyond them")
-    nxt = f"call ui again with offset={offset + UI_PAGE}"
+    nxt = f"call {_name('ui')} again with offset={offset + UI_PAGE}"
     # the page is counted before the window-rect filter, so a page can list
     # fewer than it spans, or none: say why, or the next page reads as the end
     dropped = len(page) - len(out)
@@ -933,10 +975,10 @@ _gtk4_noted: set[str] = set()
 # border and padding is dropped (gtkatspiutils.c with gtkwidget.c, 4.24):
 # a check box in a padded box reads 19 px left and 15 px up of its box
 _GTK4_NOTE = ("GTK 4 reports positions up to about 25 px up and left of where its controls "
-              "are drawn: press them with click_ui, not the pointer at these points")
+              f"are drawn: press them with {_name('click_ui')}, not the pointer at these points")
 _GTK4_MARKS_NOTE = ("GTK 4 reports positions up to about 25 px up and left of where its "
                     "controls are drawn, so a number can sit beside its control: pick by the "
-                    "legend and press with click_ui(mark=N), not the pointer")
+                    f"legend and press with {_name('click_ui')}(mark=N), not the pointer")
 
 
 def _gtk4_note(address: str) -> str:
@@ -966,7 +1008,8 @@ def _with_hidden_note(window: str, view: list[Any] | str) -> list[Any] | str:
             if reason is not None:
                 _hidden_noted.add(client["address"])
                 tail = ("the screen shows something else at these points" if READONLY
-                        else "use click_ui; a pointer at these points hits what is on screen")
+                        else f"use {_name('click_ui')}; a pointer at these points hits "
+                             "what is on screen")
                 view.append({"note": f"{client['address']} is not on screen ({reason}): {tail}"})
     return view
 
@@ -1102,7 +1145,7 @@ def marks(window: str = "", name: str = "") -> list[Any] | str:
     hint = (
         "numbered marks match the legend entries"
         if READONLY  # click_ui does not exist in read-only mode
-        else "click_ui(mark=N) clicks a numbered mark"
+        else f"{_name('click_ui')}(mark=N) clicks a numbered mark"
     )
     tail: dict[str, Any] = {"legend": legend, "hint": hint}
     if _gtk4_note(addr) and not READONLY:
@@ -1324,7 +1367,7 @@ def _check_targets(sh: shots.Shot, points: list[tuple[float, float]]) -> None:
 
 
 _POINTER_INSTEAD = (
-    "to press a named control in another window, use click_ui with window= (it "
+    f"to press a named control in another window, use {_name('click_ui')} with window= (it "
     "works there through the accessibility tree, without the pointer)"
 )
 
@@ -1798,7 +1841,7 @@ def _refuse_while_held(what: str) -> None:
     if held:
         raise hinput.InputError(
             f"the {held} button is held by pointer down, and {what}, which would drag "
-            "what the button holds; end the hold with pointer(action='up') first"
+            f"what the button holds; end the hold with {_name('pointer')}(action='up') first"
         )
 
 
@@ -1857,7 +1900,8 @@ def keyboard(
             return _keyboard_in_background(target_client, action, text, keys, then, allow_auth)
         _refuse_while_held("focusing the window for the keys warps the cursor into it")
     elif bg.decide(True, background):
-        bg.refuse("keyboard needs window= on one of the agent's workspaces to type there")
+        bg.refuse(f"{_name('keyboard')} needs window= on one of the agent's workspaces "
+                  "to type there")
     # a locked session eats all input, and a mapped launcher layer holds
     # the keyboard grab regardless of window focus: both refuse when that
     # breaks the caller's stated intent (a named window, or a confinement
@@ -2161,7 +2205,7 @@ def click_ui(
     # out from where it was, so a moved window means a stale point.
     now = _resolve_window(client["address"])
     if (now.get("at"), now.get("size")) != (client.get("at"), client.get("size")):
-        again = "marks() again" if mark else "click_ui again"
+        again = "marks() again" if mark else f"{_name('click_ui')} again"
         raise trust.TrustError(
             f"the window moved when it was focused (from {client.get('at')} "
             f"{client.get('size')} to {now.get('at')} {now.get('size')}); nothing was "
@@ -2264,7 +2308,7 @@ def _send_chords(chords: list[tuple[str, str]], addr: str, named: bool = True) -
             raise hyprctl.HyprctlError(
                 f"sent {exc.confirmed} of {len(chords)} keys to {addr}; Hyprland did not "
                 f"confirm the next {exc.unsure}, so some of them may have arrived too. Read "
-                "the window with ui before sending the rest") from None
+                f"the window with {_name('ui')} before sending the rest") from None
         raise hyprctl.HyprctlError(
             f"sent {exc.confirmed} of {len(chords)} keys to {addr}, then Hyprland refused a "
             "key (the window may have closed)") from None
@@ -2440,7 +2484,7 @@ def _keyboard_in_background(
                       f"is typed, so keys sent one by one garble it, and {why}"
                       + (" after ctrl+l" if shown else ""),
                       "type the path alone (a trailing newline is pressed as Return after "
-                      "it), or set the field with click_ui(text=...)")
+                      f"it), or set the field with {_name('click_ui')}(text=...)")
     else:
         why = ""
     # what an XWayland window cannot get here it cannot get on the human's
@@ -2556,7 +2600,7 @@ def _set_chooser_location(
     if enter and client.get("xwayland"):
         bg.refuse(_xwayland_keys(cls) + ", so the Return after the path could land in the "
                   "human's window", "type the path without its trailing newline, then press "
-                  "the chooser's Open button with click_ui")
+                  f"the chooser's Open button with {_name('click_ui')}")
     if journal.dry_run():
         return _acted(f"{_DRY} {shown}set {where} to {len(text)} characters through the "
                       f"accessibility interface{ret}", then, window=addr)
@@ -2565,7 +2609,7 @@ def _set_chooser_location(
     before = a11y.text_of(bus, field[0], field[1])
     if not a11y.set_text(bus, field[0], field[1], text):
         bg.refuse(f"{where} did not accept accessibility text, and keys sent one by one "
-                  "garble a path there", "set the field with click_ui(text=...)")
+                  "garble a path there", f"set the field with {_name('click_ui')}(text=...)")
     after = a11y.text_of(bus, field[0], field[1])
     seen = _text_read_back(before, after, text)
     _note_state(where, f"holds {len(after)} characters")
@@ -2658,7 +2702,7 @@ def _click_in_background(
     focus_only = "focus" in action.lower()
     how = f"its accessibility action {action!r}" if focus_only else "its accessibility action"
     if is_text and (why := _focus_refusal(bus, svc, client)):
-        bg.refuse(why, "to type into a window with one text field, use keyboard with "
+        bg.refuse(why, f"to type into a window with one text field, use {_name('keyboard')} with "
                        "window= directly")
     if journal.dry_run():
         verb_ = "focus" if is_text or focus_only else "press"
@@ -2680,7 +2724,7 @@ def _click_in_background(
         msg += "; the window closed"
     elif focus_only:  # what the app reports, not proof a key reaches it or acts
         msg += ("; the app now reports it focused (it is not pressed; check what a key "
-                "does with ui)" if a11y.is_focused(bus, svc, path) else
+                f"does with {_name('ui')})" if a11y.is_focused(bus, svc, path) else
                 "; the app does not report it focused")
     elif not is_text:  # focus is not a value: a field reads the same after it
         after = a11y.current_value(bus, svc, path)
@@ -2830,7 +2874,8 @@ def _refuse_keyed_set(what: str) -> NoReturn:
     where the keys cannot go in the background. A set has no foreground way
     to offer, so the way round is a click and keys on the human's screen."""
     hint = ("ask the human; HYPRANIUM_BACKGROUND is set" if bg.mode() == bg.GUARANTEE
-            else "click_ui it with background=false, then type with keyboard (that takes "
+            else f"{_name('click_ui')} it with background=false, then type with "
+            f"{_name('keyboard')} (that takes "
                  "over the human's screen), or ask the human")
     raise trust.TrustError(f"{what}; nothing was set: {hint}")
 
@@ -2850,12 +2895,15 @@ def _set_text_by_keys(
     is_text = control.get("_field", control.get("role", "") in _TEXT_ROLE_NAMES)
     role = a11y.field_role(bus, svc, path) if is_text else None
     if role is None:
-        raise ValueError(f"{desc} has no editable text to replace; click_ui it, then type "
-                         "with keyboard; nothing was set")
+        raise ValueError(
+            f"{desc} has no editable text to replace; {_name('click_ui')} it, then type "
+                         f"with {_name('keyboard')}; nothing was set")
     lead = f"{desc} has no accessibility text to replace, so its text would go in as keys"
     if addr == _active_address():
         raise ValueError(f"{lead}, and {cls} is the window the human is in, where they would "
-                         "mix with theirs; click_ui it, then type with keyboard; nothing was set")
+                         f"mix with theirs; {_name('click_ui')} it, then type with "
+                         f"{_name('keyboard')}; "
+                         "nothing was set")
     secret = role == a11y.PASSWORD_ROLE  # never read, only typed with consent
     if secret and not allow_auth:
         raise trust.TrustError(
@@ -2864,7 +2912,7 @@ def _set_text_by_keys(
     if any(ch in keymap.CONTROL_CHARS for ch in text):
         raise ValueError(f"{lead}, and a newline, tab or backspace in it would be pressed as a "
                          "key (a newline can submit a form); set the text without it, then "
-                         "press the key with keyboard; nothing was set")
+                         f"press the key with {_name('keyboard')}; nothing was set")
     if client.get("xwayland"):
         _refuse_keyed_set(f"{lead}, and {cls} is an XWayland window, where Hyprland sends "
                           "background keys to the focused window instead")
@@ -2920,7 +2968,7 @@ def _typed_over_read_back(before: Any, after: Any, text: str) -> str:
         return f"the field now holds the given text ({len(text)} characters)"
     if after == before:
         return "no change seen"
-    return "the field holds other text than given; read it with ui"
+    return f"the field holds other text than given; read it with {_name('ui')}"
 
 
 def _typed_over_state(after: Any, text: str) -> str:
@@ -3026,7 +3074,7 @@ _ADDR = re.compile(r"^0x[0-9a-fA-F]+$")
 def _addr(target: str) -> str:
     if not _ADDR.match(target):
         raise ValueError(
-            f"{target!r} is not a window address, use the `address` field from desktop()"
+            f"{target!r} is not a window address, use the `address` field from {_name('desktop')}"
         )
     return f"address:{target}"
 
@@ -3089,7 +3137,7 @@ def _close_and_confirm(target: str) -> str:
         # retry by address can close another window that reused it (#11)
         return (
             f"asked {target} to close; it was still open {_CLOSE_WAIT_S:.0f}s later. "
-            "It may still be closing, or be asking to save. Read desktop() before "
+            f"It may still be closing, or be asking to save. Read {_name('desktop')} before "
             "closing it again: addresses get reused, so a stale one can name "
             "another window"
         )
@@ -3145,7 +3193,8 @@ _HYPR_NO_WINDOW = frozenset({"workspace", "toggle_special"})
 # why each _HYPR_NO_WINDOW action refuses a target, and what to pass instead
 _HYPR_NO_TARGET = {
     "workspace": "workspace takes no target: it switches to workspace='{workspace}'. To go "
-                 "to a window, use hypr(action='focus_window', target=...)",
+                 f"to a window, use {_hypr_name('focus_window')}(action='focus_window', "
+                 "target=...)",
     "toggle_special": "toggle_special takes no target: it shows or hides the scratchpad "
                       "named by workspace='{workspace}' on the focused monitor; leave "
                       "target out",
@@ -3216,12 +3265,13 @@ def _require_floating(action: str, client: dict[str, Any] | None) -> None:
         state = "maximized" if undo == "maximize" else "fullscreen"
         raise ValueError(
             f"{addr} is {state}, and {action} needs it windowed: "
-            f"hypr(action='{undo}', target='{addr}') restores it first"
+            f"{_hypr_name(undo)}(action='{undo}', target='{addr}') restores it first"
         )
     if not client.get("floating"):
         raise ValueError(
             f"{addr} is tiled, and {action} works on a floating window: "
-            f"hypr(action='toggle_floating', target='{addr}') floats it first"
+            f"{_hypr_name('toggle_floating')}(action='toggle_floating', target='{addr}') "
+            "floats it first"
         )
 
 
@@ -3238,7 +3288,8 @@ def _refuse_pulling_the_human(action: str, target: str) -> None:
         f"{action} on {target} would have to focus it first, which takes the human's focus "
         "and pulls them to its workspace: on this session's hyprlang config, Hyprland's "
         "fullscreen works only on the focused window. Ask the human, or with their "
-        f"go-ahead call hypr(action='focus_window', target='{target}') and then {action}"
+        f"go-ahead call {_hypr_name('focus_window')}(action='focus_window', "
+        f"target='{target}') and then {action}"
     )
 
 
@@ -3260,7 +3311,8 @@ def _refuse_toggling_on_screen(action: str, target: str, client: dict[str, Any] 
         f"{action} on {target} would change the human's screen: its workspace {ws} is on "
         "screen, and Hyprland takes the keyboard focus from the human's window when another "
         "window there goes fullscreen or maximized. Ask the human, or with their go-ahead "
-        f"call hypr(action='focus_window', target='{target}') and then {action}"
+        f"call {_hypr_name('focus_window')}(action='focus_window', target='{target}') "
+        f"and then {action}"
     )
 
 
@@ -3281,7 +3333,8 @@ def _floating_rect(
     monitors = hyprctl.query("monitors") or []
     mon = next((m for m in monitors if m.get("id") == client.get("monitor")), None)
     if mon is None:
-        raise ValueError(f"cannot tell which monitor {addr} is on; call desktop() and retry")
+        raise ValueError(
+            f"cannot tell which monitor {addr} is on; call {_name('desktop')} and retry")
     mx, my, mw, mh = hyprctl.logical_rect(mon)
     ax, ay = client.get("at") or (mx, my)
     w, h = client.get("size") or (1, 1)
@@ -3365,35 +3418,16 @@ def _special_state(name: str) -> str:
     return f"{full} is hidden"
 
 
-@journal.journaled("act")
-@_acting
-def hypr(
-    action: HyprAction,
+def _hypr_action(
+    action: str,
     target: str = "",
     workspace: str = "",
-    then: Then = "none",
+    then: str = "none",
     x: int | None = None,
     y: int | None = None,
     width: int | None = None,
     height: int | None = None,
 ) -> list[Any] | str:
-    """Window and workspace actions over IPC (instant). workspace
-    (`workspace`: number, name or 'special:name'); focus_window,
-    close_window, center_window (target: an address); move_window (target +
-    workspace, silent; for another monitor, the workspace it shows);
-    fullscreen, maximize, toggle_floating, toggle_pin (target, or the
-    focused window; fullscreen is real fullscreen, so a `maximized` window
-    goes fullscreen: use maximize); place_window (target + x, y: its new
-    top-left); resize_window (target + width, height); toggle_special
-    (workspace: the scratchpad, default 'special'). Pin, place, resize and
-    center need a floating window; place, resize and center reply where
-    Hyprland put it. Automatic background mode refuses fullscreen and
-    maximize on a target the human is not in when its workspace is on
-    screen, and on a hyprlang config on any such target, since Hyprland
-    focuses it. While HYPRANIUM_BACKGROUND=1, workspace, focus_window,
-    fullscreen, maximize, toggle_pin and toggle_special are refused, as is
-    toggle_floating with no target, and move_window moves only to the
-    agent's workspaces."""
     _check_then(then)
     safety.touch(f"hypr:{action}")
     workspace = workspace.strip()
@@ -3520,6 +3554,82 @@ def hypr(
         msg = _special_state(special)
     trust.remember_seat()  # our own focus/workspace change re-baselines the seat
     return _acted(msg, then)
+
+
+@journal.journaled("act")
+@_acting
+def hypr(
+    action: HyprAction,
+    target: str = "",
+    workspace: str = "",
+    then: Then = "none",
+    x: int | None = None,
+    y: int | None = None,
+    width: int | None = None,
+    height: int | None = None,
+) -> list[Any] | str:
+    """Window and workspace actions over IPC (instant). workspace
+    (`workspace`: number, name or 'special:name'); focus_window,
+    close_window, center_window (target: an address); move_window (target +
+    workspace, silent; for another monitor, the workspace it shows);
+    fullscreen, maximize, toggle_floating, toggle_pin (target, or the
+    focused window; fullscreen is real fullscreen, so a `maximized` window
+    goes fullscreen: use maximize); place_window (target + x, y: its new
+    top-left); resize_window (target + width, height); toggle_special
+    (workspace: the scratchpad, default 'special'). Pin, place, resize and
+    center need a floating window; place, resize and center reply where
+    Hyprland put it. Automatic background mode refuses fullscreen and
+    maximize on a target the human is not in when its workspace is on
+    screen, and on a hyprlang config on any such target, since Hyprland
+    focuses it. While HYPRANIUM_BACKGROUND=1, workspace, focus_window,
+    fullscreen, maximize, toggle_pin and toggle_special are refused, as is
+    toggle_floating with no target, and move_window moves only to the
+    agent's workspaces."""
+    return _hypr_action(action, target, workspace, then, x, y, width, height)
+
+
+@journal.journaled("act")
+@_acting
+def window_act(
+    action: WindowAction,
+    target: str = "",
+    then: Then = "none",
+    x: int | None = None,
+    y: int | None = None,
+    width: int | None = None,
+    height: int | None = None,
+) -> list[Any] | str:
+    """Window actions over IPC (instant): focus_window, close_window,
+    center_window (target: an address); fullscreen, maximize, toggle_floating,
+    toggle_pin (target, or the focused window; fullscreen is real fullscreen,
+    so a `maximized` window goes fullscreen: use maximize); place_window
+    (target + x, y: its new top-left); resize_window (target + width, height).
+    Pin, place, resize and center need a floating window; place, resize and
+    center reply where Hyprland put it. Automatic background mode refuses
+    fullscreen and maximize on a target the human is not in when its
+    workspace is on screen, and on a hyprlang config on any such target,
+    since Hyprland focuses it. While HYPRANIUM_BACKGROUND=1, focus_window,
+    fullscreen, maximize and toggle_pin are refused, as is toggle_floating
+    with no target."""
+    return _hypr_action(action, target=target, then=then, x=x, y=y, width=width,
+                        height=height)
+
+
+@journal.journaled("act")
+@_acting
+def workspace_act(
+    action: WorkspaceAction,
+    workspace: str = "",
+    target: str = "",
+    then: Then = "none",
+) -> list[Any] | str:
+    """Workspace actions over IPC (instant): workspace (`workspace`: number,
+    name or 'special:name') switches to it; move_window (target + workspace,
+    silent; for another monitor, the workspace it shows); toggle_special
+    (workspace: the scratchpad, default 'special') shows or hides it. While
+    HYPRANIUM_BACKGROUND=1, workspace and toggle_special are refused, and
+    move_window moves only to the agent's workspaces."""
+    return _hypr_action(action, target=target, workspace=workspace, then=then)
 
 
 def _await_new_window(
@@ -3734,7 +3844,7 @@ def launch(
             f"the command starts with its own [rule] block, {own_rule}, and launch places the "
             f"app with {rule.strip()}; Hyprland reads only the first block, so yours would "
             "run as a shell command and fail. Leave it out and shape the window once it is "
-            "open (hypr toggle_floating, place_window, resize_window)"
+            f"open ({_hypr_name('toggle_floating')} toggle_floating, place_window, resize_window)"
             + ("" if mode == bg.GUARANTEE
                else ", or pass background=false with no workspace to run the command as given")
         )
@@ -3773,7 +3883,8 @@ def launch(
             "whether the command ran: one the shell could not run (a misspelled program, "
             "or one not on Hyprland's PATH) fails without a word. A slow or "
             "single-instance app may also open late and on its own workspace; call "
-            "desktop() to find the window, then hypr move_window if needed"
+            f"{_name('desktop')} to find the window, then {_hypr_name('move_window')} "
+            "move_window if needed"
         )
     # owned-set for `launched` confinement; tag + notify when HYPRANIUM_MARK
     trust.note_launched(win["address"], win.get("class", ""))
@@ -3938,7 +4049,7 @@ def binds() -> list[dict[str, Any]]:
 @journal.journaled("observe")
 def health_check() -> str:
     """Diagnose this machine's Hyprland setup: dependencies, session, event
-    socket, virtual pointer, screenshots, accessibility, Chromium flags,
+    socket, virtual input, screen capture, accessibility, Chromium flags,
     agent windows, mode and skill. The report `hypranium doctor` prints,
     ending with its exit code."""
     from hypranium import cli
@@ -4585,7 +4696,8 @@ def _window_problem(window: Any, desk: _Desk) -> str | None:
     except ValueError as exc:
         return str(exc)
     if desk.client(str(window)) is False:
-        return f"window {window} does not exist; call desktop for the current addresses"
+        return (f"window {window} does not exist; call {_name('desktop')} for the current "
+                "addresses")
     return None
 
 
@@ -5053,25 +5165,6 @@ if READONLY:
         )
 
 
-# The MCP tool names (PRD section 7). The functions keep the CLI's verb
-# names, since `hypranium <verb>` calls them by name (verbs.run); a tool with
-# no entry registers under its function name.
-_TOOL_NAMES = {
-    "desktop": "desktop_state",
-    "screenshot": "screen_shot",
-    "zoom": "screen_zoom",
-    "ui": "ui_tree",
-    "click_ui": "ui_act",
-    "wait_for": "ui_wait",
-    "pointer": "pointer_act",
-    "keyboard": "key_act",
-    "launch": "app_launch",
-    "clipboard": "clipboard_io",
-}
-# `hypr` is two surfaces: window verbs and workspace verbs, one handler
-_HYPR_TOOL_NAMES = ("window_act", "workspace_act")
-
-
 # Display names for the MCP tool annotations; clients show these in tool
 # lists and approval prompts, where a bare `window_act` or `ui_tree` says little.
 _TITLES = {
@@ -5086,7 +5179,8 @@ _TITLES = {
     "pointer": "Mouse",
     "keyboard": "Keyboard",
     "click_ui": "Click or set a control by name",
-    "hypr": "Windows and workspaces",
+    "window_act": "Windows",
+    "workspace_act": "Workspaces",
     "launch": "Launch an app",
     "use_bind": "Run a keybind",
     "sequence": "Run several actions",
@@ -5254,18 +5348,17 @@ def build_app() -> Any:
             title=_TITLES[name], readOnlyHint=True, openWorldHint=False
         ), structured_output=False)(registered)
     if not READONLY:
-        acting = [pointer, keyboard, click_ui, hypr, launch, use_bind, sequence]
+        acting = [pointer, keyboard, click_ui, window_act, workspace_act, launch, use_bind,
+                  sequence]
         if CLIPBOARD:
             acting.append(clipboard)
         for acting_tool in acting:
             name = acting_tool.__name__
-            names = (_HYPR_TOOL_NAMES if acting_tool is hypr
-                     else (_TOOL_NAMES.get(name, name),))
-            for tool_name in names:
-                app_.tool(name=tool_name, annotations=ToolAnnotations(
-                    title=_TITLES[name], readOnlyHint=False, destructiveHint=True
-                ), structured_output=False)(
-                    _one_at_a_time(acting_tool, state="controlling", name=tool_name))
+            tool_name = _TOOL_NAMES.get(name, name)
+            app_.tool(name=tool_name, annotations=ToolAnnotations(
+                title=_TITLES[name], readOnlyHint=False, destructiveHint=True
+            ), structured_output=False)(
+                _one_at_a_time(acting_tool, state="controlling", name=tool_name))
     return app_
 
 

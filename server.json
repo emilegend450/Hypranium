@@ -21,6 +21,12 @@
       },
       "environmentVariables": [
         {
+          "name": "HYPRANIUM_SESSION",
+          "description": "Which session this server is attached to: 'live' (the human's desktop, the default) or 'nested' / 'nested-window' (an agent-owned desktop, which writes no activity indicator). The nested launcher lands in M2.",
+          "default": "live",
+          "choices": ["live", "nested", "nested-window"]
+        },
+        {
           "name": "HYPRANIUM_SCREENSHOT_MODE",
           "description": "How captures are returned: 'image' (the default) returns the image inline, for clients that show MCP images to the model (Claude Code, Claude Desktop, Codex); 'file' writes it to XDG_RUNTIME_DIR and returns the path, for a client that can read files but does not show MCP images.",
           "default": "image",

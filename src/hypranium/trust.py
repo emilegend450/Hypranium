@@ -425,7 +425,7 @@ def check_click_point(
             raise TrustError(
                 f"({x:.0f}, {y:.0f}) is on {m.get('name')}, which has a scratchpad up: the "
                 "click would go to the scratchpad, not to the window; refusing. Hide it "
-                f"first with hypr(action='toggle_special', workspace='{name}'), or ask the "
+                f"first (toggle_special on workspace '{name}'), or ask the "
                 "human to."
             )
     if scope is None and not auth:
@@ -874,7 +874,7 @@ def guard_covering_layer(x: float, y: float, allow_auth: bool = False) -> None:
         kind = s["kind"]
         # a credential surface is not something to click deliberately
         tail = "" if kind in ("auth", "lock", "panel") else (
-            " To click the layer deliberately, use `pointer`."
+            " To click the layer deliberately, use the pointer tool."
         )
         raise TrustError(
             f"({x:.0f}, {y:.0f}) is covered by the {kind} layer surface "
@@ -1020,7 +1020,7 @@ def guard_seat() -> None:
     if cursor != _seat["cursor"] or active != _seat["active"]:
         raise TrustError(
             "the seat moved since hypranium last acted (cursor or focus changed "
-            "without the agent): re-read desktop()/screenshot() and retry. "
+            "without the agent): re-read the desktop state and the screen, then retry. "
             "Set HYPRANIUM_STRICT=0 to disable this guard."
         )
 

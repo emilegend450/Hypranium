@@ -196,7 +196,7 @@ def test_a_window_with_no_tree_returns_at_once(tree, monkeypatch):
     tree(([], {}))
     monkeypatch.setattr(srv.a11y, "app_for_pid", lambda *a: None)
     out = srv.wait_for("ui", match="Saved", window="0xb")
-    assert out == "chromium exposes no accessibility tree; use screenshot + zoom instead"
+    assert out == "chromium exposes no accessibility tree; use screen_shot + screen_zoom instead"
 
 
 def test_a_failed_read_is_tried_again(tree, monkeypatch):

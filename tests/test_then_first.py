@@ -63,7 +63,8 @@ def test_then_is_an_enum_in_every_acting_schema(tool):
     [
         ("pointer_act", "action", {"move", "click", "drag", "scroll", "down", "up"}),
         ("key_act", "action", {"type", "key"}),
-        ("window_act", "action", set(server._HYPR_PLANS)),
+        ("window_act", "action", set(get_args(server.WindowAction))),
+        ("workspace_act", "action", set(get_args(server.WorkspaceAction))),
         ("ui_wait", "event", set(server._WAIT_EVENTS)),
     ],
 )
