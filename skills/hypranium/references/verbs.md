@@ -650,7 +650,7 @@ what was expected and what is there now. A modal dialog in the window scopes
 the action: acting outside it is refused. A password field's contents are
 never read back.
 
-Plus `--background` / `--foreground`, `--then`, `--dry-run`, `--json`. Exactly one of `NAME` or `--mark`.
+Plus `--background` / `--foreground`, `--then`, `--dry-run`, `--json`. Exactly one of `NAME`, `--mark` or `--ref`.
 `NAME` is matched against the window's accessible names, exact match
 preferred, substring otherwise, folded as `ui --name` folds them; `--index`
 is 0-based into the candidate list an ambiguous call printed. A name that
