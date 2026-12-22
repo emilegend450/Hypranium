@@ -10,8 +10,10 @@ OBSERVE = {"desktop_state", "window_layout", "screen_shot", "screen_zoom", "regi
            "frame_diff", "text_find", "ui_tree", "ui_find", "marks", "binds", "ui_wait",
            "assert_state", "health_check", "session_status"}
 ACT = {"pointer_act", "key_act", "ui_act", "window_act", "workspace_act", "app_launch",
-       "use_bind", "sequence", "desktop_resize", "browser_act", "browser_eval",
-       "screen_record", "file_picker"}
+       "use_bind", "sequence", "desktop_resize", "screen_record", "file_picker"}
+# tools with observation and acting actions: offered in both modes, read-only
+# only for their observation actions when HYPRANIUM_READONLY is set
+MIXED = {"browser_act", "browser_eval"}
 
 
 def _tool_names(module):
@@ -37,13 +39,13 @@ def reloaded(monkeypatch):
 
 def test_readonly_exposes_only_observation_tools(reloaded):
     names = _tool_names(reloaded("1"))
-    assert names == OBSERVE
+    assert names == OBSERVE | MIXED
     assert "READ-ONLY MODE" in reloaded("1").mcp.instructions
 
 
 def test_default_exposes_everything(reloaded):
     names = _tool_names(reloaded(None))
-    assert names == OBSERVE | ACT
+    assert names == OBSERVE | ACT | MIXED
     assert "READ-ONLY" not in reloaded(None).mcp.instructions
 
 
@@ -65,7 +67,7 @@ def test_both_instruction_sets_separate_listed_layers_from_visible(reloaded):
 )
 def test_env_value_parsing(reloaded, value, expect_readonly):
     names = _tool_names(reloaded(value))
-    assert (names == OBSERVE) is expect_readonly
+    assert (names == OBSERVE | MIXED) is expect_readonly
 
 
 def test_clipboard_is_double_gated(reloaded, monkeypatch):
@@ -73,7 +75,7 @@ def test_clipboard_is_double_gated(reloaded, monkeypatch):
     assert "clipboard_io" not in _tool_names(reloaded(None))
     monkeypatch.setenv("HYPRANIUM_CLIPBOARD", "1")
     assert "clipboard_io" in _tool_names(reloaded(None))
-    assert _tool_names(reloaded("1")) == OBSERVE
+    assert _tool_names(reloaded("1")) == OBSERVE | MIXED
     monkeypatch.delenv("HYPRANIUM_CLIPBOARD")
     assert "clipboard_io" not in _tool_names(reloaded(None))
 
@@ -139,7 +141,7 @@ def test_every_tool_declares_a_title_and_whether_it_acts(reloaded, monkeypatch):
     # acting one must not claim to be harmless
     monkeypatch.setenv("HYPRANIUM_CLIPBOARD", "1")
     tools = asyncio.run(reloaded(None).mcp.list_tools())
-    assert {t.name for t in tools} == OBSERVE | ACT | {"clipboard_io"}
+    assert {t.name for t in tools} == OBSERVE | ACT | MIXED | {"clipboard_io"}
     for t in tools:
         assert t.annotations is not None, t.name
         a = t.annotations.model_dump(by_alias=True)  # the wire names, in mcp 1 and 2

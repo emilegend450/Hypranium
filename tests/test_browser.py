@@ -634,3 +634,67 @@ def test_browser_eval_refuses_while_the_session_is_locked(monkeypatch):
     monkeypatch.setattr(srv.trust, "session_locked", lambda: "swaylock")
     with pytest.raises(trust.TrustError, match="locked"):
         srv.browser_eval("evaluate", 9222, expression="1")
+
+
+def test_a_click_rearms_the_strict_seat_baseline(fake_browser, monkeypatch):
+    from hypranium import server as srv
+
+    rearmed = []
+    monkeypatch.setattr(srv.trust, "remember_seat", lambda: rearmed.append(True))
+    srv.browser_act("click", element="e1", snapshot="sn1")
+    assert rearmed == [True]
+
+
+def test_read_only_refuses_the_browser_tools_acting_actions(fake_browser, monkeypatch):
+    from hypranium import server as srv
+    from hypranium import trust
+
+    monkeypatch.setattr(srv, "READONLY", True)
+    with pytest.raises(trust.TrustError, match="read-only mode"):
+        srv.browser_act("click", element="e1", snapshot="sn1")
+    with pytest.raises(trust.TrustError, match="read-only mode"):
+        srv.browser_eval("navigate", 9222, url="https://x")
+    assert srv.browser_act("tabs")  # reading is what read-only mode is for
+
+
+def test_a_host_that_says_something_unreadable_is_unavailable(tmp_path):
+    path = tmp_path / "bad.sock"
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(path))
+    server.listen(1)
+
+    def serve():
+        conn, _ = server.accept()
+        with conn:
+            conn.sendall(b"not json\n")
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(BrowserUnavailable, match="did not say hello"):
+            BrowserClient(path).connect()
+    finally:
+        server.close()
+        thread.join(5)
+
+
+def test_hosts_starting_together_take_distinct_slots(tmp_path):
+    # one host per Chrome profile can start at the same moment: the slot lock
+    # keeps each on its own socket
+    base = tmp_path / "run" / "browser.sock"
+    extensions = [Extension() for _ in range(3)]
+    done = [threading.Event() for _ in extensions]
+    for ext, finished in zip(extensions, done, strict=True):
+        threading.Thread(
+            target=lambda e=ext, d=finished: (browser.serve_host(e.host_stdin, e.host_stdout,
+                                                                base), d.set()),
+            daemon=True).start()
+    for ext in extensions:
+        ext.hello()
+    _until(lambda: len(browser.socket_paths(base)) == 3)
+    assert browser.socket_paths(base) == [
+        base, base.with_name("browser-2.sock"), base.with_name("browser-3.sock")]
+    for ext in extensions:
+        ext.close()
+    for finished in done:
+        assert finished.wait(5)

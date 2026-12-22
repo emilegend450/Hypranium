@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import itertools
 import json
 import os
@@ -39,7 +40,9 @@ MAX_BROWSERS = 8
 # up to 64 MiB
 MAX_TO_BROWSER = 1024 * 1024
 MAX_FROM_BROWSER = 64 * 1024 * 1024
-_LENGTH = struct.Struct("<I")
+# native byte order and size, as Chrome reads the length prefix; every
+# Hyprland target is little-endian, so this is "<I" in practice
+_LENGTH = struct.Struct("=I")
 
 HOST_NAME = "dev.hypruse.browser"  # the extension's connectNative() name
 EXTENSION_ID = "pcfjlemgcbbpppclachnobhnnnahpgoj"
@@ -178,7 +181,7 @@ class BrowserClient:
         self._sock, self._buffer = sock, b""
         try:
             first = self._read_wire_line(time.monotonic() + self.timeout)
-        except BrowserError as exc:
+        except (BrowserError, ValueError) as exc:
             self.close()
             raise BrowserUnavailable("the browser host did not say hello") from exc
         self.hello = first.get("hello", {}) if isinstance(first, dict) else {}
@@ -217,8 +220,8 @@ class BrowserClient:
         """One request to the extension, its answer as a dict. Events that
         arrive meanwhile are kept in `events`."""
         deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
-        self.connect()
         with self._lock:
+            self.connect()
             assert self._sock is not None
             ident = f"{os.getpid()}-{next(self._ids)}"
             line = json.dumps({"id": ident, "op": op, "args": args or {}}) + "\n"
@@ -485,17 +488,27 @@ def _bind(path: Path) -> socket.socket:
 def serve_host(stdin: BinaryIO, stdout: BinaryIO, path: Path | None = None) -> int:
     """Relay until Chrome closes the pipe; the first socket slot no live host
     holds. Returns 0 when it served, 1 when it could not."""
-    free = [slot for slot in slot_paths(path) if not (slot.exists() and _live(slot))]
-    if not free:
-        return 1
-    path = free[0]
     relay = _Relay(stdin, stdout)
     reader = threading.Thread(target=relay.read_browser, name="browser-pipe", daemon=True)
     reader.start()
     relay.said_hello.wait(5.0)
     if relay.closed.is_set() or not relay.hello:
         return 1
-    server = _bind(path)
+    first = Path(path) if path is not None else socket_path()
+    first.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # two profiles' hosts can start at once: the lock makes picking a free
+    # slot and binding it one step, so neither unlinks the other's socket
+    with open(first.parent / "browser.lock", "a+") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        try:
+            free = [slot for slot in slot_paths(first)
+                    if not (slot.exists() and _live(slot))]
+            if not free:
+                return 1
+            path = free[0]
+            server = _bind(path)
+        finally:
+            fcntl.flock(held, fcntl.LOCK_UN)
     try:
         while not relay.closed.is_set():
             try:

@@ -72,6 +72,23 @@ def test_the_switch_goes_ahead_of_a_double_dash(chrome_tree, monkeypatch):
     assert chromium.with_accessibility("fakeapp -- --force-renderer-accessibility") is None
 
 
+def test_only_unquoted_tokens_are_expanded(chrome_tree, monkeypatch, tmp_path):
+    # the rewrite re-quotes every token, so it expands what the shell would
+    # have: but a quoted token must reach the app literally
+    _which(monkeypatch, chrome_tree)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "a.png").write_text("")
+    assert chromium.with_accessibility("fakeapp *.png").endswith(
+        "--force-renderer-accessibility a.png")
+    assert chromium.with_accessibility("fakeapp '*.png'").endswith(
+        "--force-renderer-accessibility '*.png'")
+    assert chromium.with_accessibility("fakeapp ~/notes.txt").endswith(
+        f"--force-renderer-accessibility {tmp_path}/notes.txt")
+    assert chromium.with_accessibility("fakeapp '~/notes.txt'").endswith(
+        "--force-renderer-accessibility '~/notes.txt'")
+
+
 def test_a_command_that_already_has_the_switch_is_left_alone(chrome_tree, monkeypatch):
     _which(monkeypatch, chrome_tree)
     assert chromium.with_accessibility(

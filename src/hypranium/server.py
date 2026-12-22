@@ -4923,6 +4923,10 @@ def browser_act(
     if action not in _BROWSER_ACTIONS:
         raise ValueError(f"unknown action {action!r}: {'|'.join(_BROWSER_ACTIONS)}")
     acting = action not in _BROWSER_OBSERVE
+    if acting and READONLY:
+        raise trust.TrustError(
+            f"read-only mode: {action} changes the browser; "
+            f"{' and '.join(_BROWSER_OBSERVE)} still read it")
     if acting:
         trust.guard_seat()
         trust.guard_session_lock(True, False)
@@ -4980,19 +4984,6 @@ def browser_act(
                 _remember_snapshot(profile, snap)
                 return _snapshot_view(snap)
             label = f"tab {target.get('id')} ({target.get('title', '')!r})" if target else "tab"
-            if action == "click":
-                client.click(snapshot, element)
-                return f"clicked {element} in {label}"
-            if action == "type":
-                client.type(snapshot, element, text, submit=submit)
-                return (f"typed {len(text)} characters into {element} in {label}"
-                        + (" and pressed Enter" if submit else ""))
-            if action == "scroll":
-                result = client.scroll(direction, tab or None)
-                return (f"scrolled {label} {direction}; now at {result.get('scroll_y')} of "
-                        f"{result.get('scroll_height')}")
-            if action == "open":
-                return f"opened tab {client.open(url)} in the background, not brought forward"
             if action == "activate":
                 before = _seat_now()
                 client.activate(tab)
@@ -5004,11 +4995,29 @@ def browser_act(
                     # the one action whose purpose is the change: say it, no warning
                     return f"{what}; the human's focus moved to {after[0]} on workspace {after[1]}"
                 return what
-            if action == "close":
+            if action == "click":
+                client.click(snapshot, element)
+                reply = f"clicked {element} in {label}"
+            elif action == "type":
+                client.type(snapshot, element, text, submit=submit)
+                reply = (f"typed {len(text)} characters into {element} in {label}"
+                         + (" and pressed Enter" if submit else ""))
+            elif action == "scroll":
+                result = client.scroll(direction, tab or None)
+                reply = (f"scrolled {label} {direction}; now at {result.get('scroll_y')} of "
+                         f"{result.get('scroll_height')}")
+            elif action == "open":
+                reply = f"opened tab {client.open(url)} in the background, not brought forward"
+            elif action == "close":
                 client.close_tab(tab)
-                return f"closed {label}"
-            client.history(tab, action)
-            return f"went {action} in {label}"
+                reply = f"closed {label}"
+            else:
+                client.history(tab, action)
+                reply = f"went {action} in {label}"
+            # the action may have moved the focus (a popup, a new window), so
+            # the strict seat guard starts from here, not from before it
+            trust.remember_seat()
+            return reply
     except (browser.BrowserError, browser.BrowserUnavailable) as exc:
         _browser_failed(exc)
 
@@ -5035,7 +5044,7 @@ def browser_eval(
     'console' collects console and exception entries for `seconds`
     (default 2, the ones logged before this call marked buffered);
     'screenshot' captures the page as a PNG (image or saved file, as
-    `screen_shot`); 'navigate' opens `url` and waits for the load event.
+    `screen_shot`); 'navigate' opens `url` (http/https) and waits for the load event.
     `target` is an id, or a unique piece of a title or url. `host` is
     loopback only; `timeout` bounds the whole call (default 10s). `targets`
     reports the port listener's pid, executable and `user_data_dir`, as far
@@ -5046,7 +5055,12 @@ def browser_eval(
     password fields included, which the auth guard cannot vet: it is an
     acting tool, guarded like the others, not a safe read."""
     safety.touch(f"browser_eval:{action}")
-    if action in ("evaluate", "navigate"):
+    acting = action in ("evaluate", "navigate")
+    if acting and READONLY:
+        raise trust.TrustError(
+            f"read-only mode: {action} can change the page; targets, console and "
+            "screenshot only read it")
+    if acting:
         trust.guard_seat()
         trust.guard_session_lock(True, False)
         if trust._explicit_scope() is not None:
@@ -6160,6 +6174,22 @@ _READONLY_DOCS = {
     value. `window`: an address (default: focused); `name` filters the
     marks. Without ImageMagick it returns the legend alone, with points;
     with no tree, a note (then screen_shot + screen_zoom).""",
+    "browser_act": """Read web pages in the human's own Chrome, Chromium or Brave
+    through the hypruse-browser extension, in READ-ONLY mode: 'tabs' lists every
+    tab (id, title, url, active), and 'snapshot' reads a tab's page (`tab`,
+    default the active one; `settle_ms` waits for it to stop changing) as
+    numbered elements (links, buttons, fields, list items numbered) with
+    `text`, what the viewport shows. `max_elements` caps a snapshot and
+    `profile` picks among connected browser profiles (1 = first). The acting
+    actions (click, type, scroll, open, activate, close, back, forward) are not
+    available in this mode.""",
+    "browser_eval": """Read a Chrome page through its DevTools port, in READ-ONLY
+    mode: 'targets' lists the pages and workers (id, type, title, url;
+    `default` is the page used when `target` is empty), 'console' collects
+    console and exception entries for `seconds`, and 'screenshot' captures the
+    page as a PNG. `target` is an id, or a unique piece of a title or url;
+    `host` is loopback only; `timeout` bounds the whole call. 'evaluate' and
+    'navigate' are not available in this mode.""",
     "ui_find": """Search a window's accessibility tree by name and/or role
     (substring, case-insensitive; role is the toolkit's role name, so 'button'
     finds push and toggle buttons). Each match is {index, role, name, x, y,
@@ -6181,8 +6211,13 @@ _READONLY_DOCS = {
 _OBSERVE_TOOLS = (desktop, window_layout, screenshot, zoom, region_changed, frame_diff,
                   text_find, ui, ui_find, marks, binds, wait_for, assert_state, health_check,
                   session_status)
+# Tools with observation AND acting actions. Outside read-only mode they
+# register with the acting tools (they can click, type and evaluate); in
+# read-only mode only their observation actions are offered, so there they
+# register as read-only (the tools refuse the acting actions themselves).
+_MIXED_TOOLS = (browser_act, browser_eval)
 if READONLY:
-    for _observe_tool in _OBSERVE_TOOLS:
+    for _observe_tool in (*_OBSERVE_TOOLS, *_MIXED_TOOLS):
         _observe_tool.__doc__ = _READONLY_DOCS.get(
             _observe_tool.__name__, _observe_tool.__doc__
         )
@@ -6382,7 +6417,13 @@ def build_app() -> Any:
         app_.tool(name=tool_name, annotations=ToolAnnotations(
             title=_TITLES[name], readOnlyHint=True, openWorldHint=False
         ), structured_output=False)(registered)
-    if not READONLY:
+    if READONLY:
+        for mixed_tool in _MIXED_TOOLS:
+            name = mixed_tool.__name__
+            app_.tool(name=name, annotations=ToolAnnotations(
+                title=_TITLES[name], readOnlyHint=True, openWorldHint=False
+            ), structured_output=False)(_one_at_a_time(mixed_tool, name=name))
+    else:
         acting = [pointer, keyboard, click_ui, window_act, workspace_act, launch, use_bind,
                   sequence, desktop_resize, browser_act, browser_eval, screen_record,
                   file_picker]

@@ -132,9 +132,17 @@ def with_accessibility(command: str) -> str | None:
     tail = [argv[i], *argv[i + 1:]]
     # expand what the shell would have expanded before re-quoting: ~ and
     # globs are safe (the _SHELL check above kept $, ; and friends out), and
-    # quoting them as literals would change what the app opens
+    # quoting them as literals would change what the app opens -- but only
+    # for tokens the caller left unquoted: shlex.split drops the quotes, so
+    # the same split without posix rules tells which ones had them
+    raw = shlex.split(command, posix=False)
+    quoted = ({j for j, token in enumerate(raw) if "'" in token or '"' in token}
+              if len(raw) == len(argv) else set(range(len(argv))))
     expanded: list[str] = []
-    for token in tail:
+    for j, token in enumerate(tail, start=i):
+        if j in quoted:
+            expanded.append(token)  # a quoted token reaches the app literally
+            continue
         name = os.path.expanduser(token)
         expanded.extend(glob.glob(name) or [name])
     out += [expanded[0], A11Y_SWITCH, *expanded[1:]]

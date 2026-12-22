@@ -336,6 +336,14 @@ def test_navigate_reports_a_page_chrome_could_not_open(monkeypatch):
         _run_with(monkeypatch, session, action="navigate", url="https://nope.invalid")
 
 
+def test_navigate_takes_http_urls_only():
+    cdp.check("navigate", 9222, url="https://example.com/x")
+    cdp.check("navigate", 9222, url="http://127.0.0.1:8080")
+    for bad in ("file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "about:blank"):
+        with pytest.raises(cdp.CdpError, match="http or https"):
+            cdp.check("navigate", 9222, url=bad)
+
+
 def test_the_port_and_action_are_validated():
     with pytest.raises(cdp.CdpError, match="port"):
         cdp.run("targets", 0)

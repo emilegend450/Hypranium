@@ -659,8 +659,14 @@ def check(action: str, port: int, *, expression: str = "", url: str = "") -> Non
         raise CdpError(f"action must be one of {', '.join(ACTIONS)}")
     if action == "evaluate" and not expression.strip():
         raise CdpError("evaluate needs expression, a JavaScript string")
-    if action == "navigate" and not url.strip():
-        raise CdpError("navigate needs url")
+    if action == "navigate":
+        if not url.strip():
+            raise CdpError("navigate needs url")
+        # http(s) only: a file:// page would show a local file the next
+        # evaluate could read, which is more than "read the page"
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            raise CdpError("navigate takes an http or https url only")
 
 
 def run(action: str, port: int, *, host: str = "127.0.0.1", target: str = "",
