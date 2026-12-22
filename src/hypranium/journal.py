@@ -627,8 +627,11 @@ REPLAYABLE = (
 
 # Recorded, but never re-issued: `sequence`'s steps are recorded
 # individually (each with `parent` set), so replaying the wrapper as well
-# would run everything twice.
-_NOT_REPLAYED = ("sequence",)
+# would run everything twice. `screen_record` starts or stops a process a
+# replay cannot pair back up (and the recording would outlive it), and
+# `file_picker` presses buttons in whatever chooser happens to be open now,
+# which need not be the one the record saw.
+_NOT_REPLAYED = ("sequence", "screen_record", "file_picker")
 
 
 def replayable(entry: dict[str, Any]) -> bool:

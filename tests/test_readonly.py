@@ -81,7 +81,8 @@ def test_clipboard_is_double_gated(reloaded, monkeypatch):
 # word (so "launchers" does not match "app_launch")
 _ACT_REF = re.compile(
     r"\b(pointer|keyboard|click_ui|hypr|launch|use_bind|sequence|clipboard"
-    r"|pointer_act|key_act|ui_act|window_act|workspace_act|app_launch|clipboard_io)\b"
+    r"|pointer_act|key_act|ui_act|window_act|workspace_act|app_launch|clipboard_io"
+    r"|screen_record|file_picker)\b"
 )
 
 

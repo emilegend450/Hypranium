@@ -8,9 +8,12 @@ video (it cannot watch one), plus numbers a human eyeballing a clip cannot
 measure reliably - duplicate frames, stutter, the source's real repaint rate.
 
 The frame analysis is ported from deskwright's frames.py
-(https://github.com/tristanmuzzu/deskwright, Apache-2.0): the motion trace via
+(https://github.com/tristanmuzzu/deskwright), Copyright 2026 deskwright
+contributors, licensed under the Apache License 2.0
+(http://www.apache.org/licenses/LICENSE-2.0): the motion trace via
 tblend/signalstats, the duplicate-frame and jerk-ratio summary, the evenly
-spaced contact sheet. The wiring around ffmpeg is hypranium's own.
+spaced contact sheet. The wiring around ffmpeg is hypranium's own. See
+THIRD_PARTY_NOTICES.md for the license text.
 """
 
 from __future__ import annotations
@@ -243,6 +246,13 @@ def sheet_filter(nums: list[int], cols: int, rows: int, tile_width: int = 320) -
     return f"select={select},scale={tile_width}:-1,tile={cols}x{rows}"
 
 
+def filter_quote(text: str) -> str:
+    """`text` as one ffmpeg filtergraph option value: single-quoted, with a
+    quote of its own closed and reopened (ffmpeg's escaping rule). Without it
+    a path holding `,` `:` `[` or `]` ends the option or the filter early."""
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
 def parse_motion(text: str) -> list[float]:
     """The per-frame mean absolute differences from ffmpeg's
     metadata=print output (lavfi.signalstats.YAVG lines)."""
@@ -374,7 +384,7 @@ def frame_diff(video: str = "", cols: int = 4, rows: int = 3,
                   sheet_filter(nums, cols, rows), "-frames:v", "1", str(sheet)])
     _run_checked(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vf",
                   "tblend=all_mode=difference,signalstats,"
-                  f"metadata=print:key=lavfi.signalstats.YAVG:file={stats}",
+                  f"metadata=print:key=lavfi.signalstats.YAVG:file={filter_quote(str(stats))}",
                   "-f", "null", "-"])
     motion = summarise(parse_motion(stats.read_text(errors="replace")), info["fps"])
     return {

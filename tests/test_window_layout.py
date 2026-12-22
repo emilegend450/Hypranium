@@ -63,6 +63,13 @@ def test_a_fullscreen_window_overlaps_by_design():
     assert out["windows"][0]["fullscreen"] is True
 
 
+def test_a_window_taller_than_its_monitor_still_belongs_to_it():
+    # its centre lies off every monitor, most of its pixels do not
+    out = hyprctl.layout_from([client("0x1", [0, 500], [100, 2000])], MONITORS)
+    assert out["windows"][0]["monitor"] == "eDP-1"
+    assert out["windows"][0]["off_screen"] is False
+
+
 def test_windows_outside_every_monitor_are_off_screen():
     out = hyprctl.layout_from(
         [client("0x1", [4000, 4000], [100, 100]), client("0x2", [10, 10], [100, 100])],

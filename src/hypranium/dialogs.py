@@ -99,9 +99,21 @@ def find_chooser(clients: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, 
               and _TITLE.search(str(c.get("title") or ""))]
     if hosted:
         return hosted[-1], f"Nautilus's chooser {hosted[-1].get('title')!r}"
-    titled = [c for c in clients if _TITLE.search(str(c.get("title") or ""))]
+    # Last resort: a title that reads like a chooser on a FLOATING window (a
+    # dialog is; a tiled terminal titled "Open Source Guide" is not), the
+    # one focused most recently first, since a chooser that just opened took
+    # the focus. Still only a guess: the tool then needs a text field in it
+    # before it types anything.
+    def recency(c: dict[str, Any]) -> int:
+        """Hyprland's focus history: 0 is the most recent, absent is oldest."""
+        value = c.get("focusHistoryID")
+        return value if isinstance(value, int) else 1 << 30
+
+    titled = [c for c in clients
+              if _TITLE.search(str(c.get("title") or "")) and c.get("floating")]
     if titled:
-        return titled[-1], f"a window titled {titled[-1].get('title')!r}"
+        titled.sort(key=recency)
+        return titled[0], f"a floating window titled {titled[0].get('title')!r}"
     return None, "no window looks like a file chooser"
 
 

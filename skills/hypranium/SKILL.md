@@ -14,7 +14,7 @@ description: >
   omarchy skill), and not for web pages when a browser tool is available.
 license: MIT
 compatibility: Linux with a running Hyprland session and the hypranium CLI on PATH (AUR hypranium, uv tool install hypranium, or pipx install hypranium). Needs grim and wtype; ui, marks and click_ui need an AT-SPI bus; marks needs imagemagick.
-allowed-tools: Bash(hypranium doctor:*) Bash(hypranium desktop:*) Bash(hypranium screenshot:*) Bash(hypranium zoom:*) Bash(hypranium ui:*) Bash(hypranium marks:*) Bash(hypranium binds:*) Bash(hypranium wait_for:*) Bash(hypranium wait-for:*) Bash(hypranium --help) Read
+allowed-tools: Bash(hypranium doctor:*) Bash(hypranium desktop:*) Bash(hypranium window_layout:*) Bash(hypranium screenshot:*) Bash(hypranium zoom:*) Bash(hypranium region_changed:*) Bash(hypranium frame_diff:*) Bash(hypranium ui:*) Bash(hypranium marks:*) Bash(hypranium binds:*) Bash(hypranium wait_for:*) Bash(hypranium wait-for:*) Bash(hypranium file_picker:*) Bash(hypranium --help) Read
 metadata:
   author: emilegend450
   version: "0.1.0"
@@ -57,6 +57,9 @@ they are visible; screenshot when visibility matters.
 | type text, press an app shortcut | `hypranium keyboard type TEXT --window ADDR`, `hypranium keyboard key ctrl+s --window ADDR` | `--window` aims the keys, in the background on any window but the human's |
 | run a compositor keybind (super+...) | `hypranium binds`, then `hypranium use_bind SUPER+F` | `keyboard` never runs a compositor bind |
 | wait for something to happen | `hypranium wait_for window_open --match firefox` | instead of sleep |
+| wait for a region of the screen to change | `hypranium region_changed x,y,WxH --timeout 10` | polls grim captures; a caret that blinks does not count |
+| where the windows are, read-only | `hypranium window_layout` | rects, overlaps, off-screen; nothing changed |
+| read a recording as frames | `hypranium frame_diff REC.mp4` | a contact sheet plus a motion trace; never read the mp4 |
 | click, type, enter as one process | `hypranium sequence '[...]'` | one round-trip; checks every step first; says how far delivery got |
 
 In a browser window, `ui` without `--name` lists the page only; `--name`
@@ -97,7 +100,9 @@ background: their cursor, keyboard focus and workspace stay where they are.
   switched): stop and tell the user.
 - A file chooser a background press opens lands on the window's own
   workspace on Hyprland 0.57+; the result says `a file chooser opened on
-  workspace N`. Work in it there with `click_ui` and `keyboard --window`.
+  workspace N`. Fill it in one call with `file_picker PATH` (it sets the
+  location field and confirms, and never answers a "replace?" dialog),
+  or work in it there with `click_ui` and `keyboard --window`.
 - A GTK 4 check box or radio button has no accessibility action, so
   `click_ui` refuses it in the background before any key: ask the user, or
   pass `background=false` when they expect it. A GTK 4 dropdown is refused

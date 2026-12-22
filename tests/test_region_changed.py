@@ -121,6 +121,24 @@ def test_a_change_is_delivered_as_a_capture(monkeypatch):
     assert seen["extra"]["changed"] is True and seen["extra"]["geometry"] == [0, 0, 4, 4]
 
 
+def test_it_waits_off_the_tool_lock(monkeypatch):
+    import contextlib
+
+    seen = []
+
+    @contextlib.contextmanager
+    def released():
+        seen.append("released")
+        yield
+
+    monkeypatch.setattr(srv, "_lock_released", released)
+    stub_wait(monkeypatch, {"changed": False, "waited_seconds": 0.1, "polls": 1,
+                            "change": None, "best": {}, "detail": "nothing"})
+    monkeypatch.setattr(srv.trust, "remember_seat", lambda: None)
+    srv.region_changed(region="0,0 4x4")
+    assert seen == ["released"]
+
+
 def test_no_region_waits_on_the_focused_monitor(monkeypatch):
     from hypranium import hyprctl
 

@@ -202,6 +202,12 @@ def test_sheet_filter_selects_and_tiles():
     assert vf.endswith("tile=2x1")
 
 
+def test_a_filter_option_is_quoted():
+    # a path holding the filtergraph's separators must not end the option
+    assert record.filter_quote("/tmp/a,b:c[d].txt") == "'/tmp/a,b:c[d].txt'"
+    assert record.filter_quote("it's") == "'it'\\''s'"
+
+
 def test_parse_motion_reads_only_yavg_numbers():
     text = ("frame:0 pts:0\n"
             "lavfi.signalstats.YAVG=1.50\n"
@@ -252,7 +258,8 @@ def test_frame_diff_builds_a_sheet_and_a_motion_summary(tmp_path, monkeypatch):
                                                 "avg_frame_rate": "10/1"}],
                                     "format": {"duration": "1.0"}}))
         if "metadata=print" in " ".join(argv):
-            stats = Path(argv[argv.index("-vf") + 1].split("file=", 1)[1])
+            # the option value is quoted, as ffmpeg's filtergraph parser needs
+            stats = Path(argv[argv.index("-vf") + 1].split("file=", 1)[1].strip("'"))
             stats.write_text("\n".join(f"lavfi.signalstats.YAVG={v}"
                                        for v in [0, 4, 0, 4, 0]))
         else:

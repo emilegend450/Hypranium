@@ -598,7 +598,8 @@ def region_changed(
         where = {"target": "monitor", "monitor": str(m["name"]),
                  "geometry": list(hyprctl.logical_rect(m))}
     safety.touch("region_changed")
-    result = shots.wait_changed(args, timeout=timeout, poll=poll)
+    with _lock_released():  # registered as a wait: other calls run while it blocks
+        result = shots.wait_changed(args, timeout=timeout, poll=poll)
     if not result["changed"]:
         trust.remember_seat()
         return {**result, **where}

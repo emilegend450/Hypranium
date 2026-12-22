@@ -1269,8 +1269,14 @@ def layout_from(clients: list[dict[str, Any]],
     rects = [(m["name"], tuple(m["geometry"])) for m in mons]
 
     def monitor_of(rect: tuple[int, int, int, int]) -> str:
-        cx, cy = rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
-        return next((name for name, mr in rects if contains(mr, cx, cy)), "")
+        """The monitor sharing the most pixels with it: a window across a
+        seam, or taller than its output, has its centre on none of them."""
+        best, name = 0, ""
+        for mname, mr in rects:
+            area = overlap(rect, mr)
+            if area > best:
+                best, name = area, mname
+        return name
 
     windows: list[dict[str, Any]] = []
     for c in clients:
