@@ -738,6 +738,8 @@ def exit_for(tool: str, result: Any) -> int:
             return EXIT_NORESULT
     if isinstance(result, dict) and tool == "text_find" and not result.get("matches"):
         return EXIT_NORESULT  # ran, but the text was not on screen
+    if isinstance(result, dict) and tool == "region_changed" and result.get("changed") is False:
+        return EXIT_NORESULT  # waited out the timeout: nothing changed (verbs.md says 4)
     return EXIT_OK
 
 

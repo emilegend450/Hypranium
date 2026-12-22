@@ -96,7 +96,7 @@ def test_help_prints_and_exits_zero_even_with_piped_stdin(monkeypatch, capsys):
 
 def test_the_usage_text_lists_every_verb():
     # the skill promises --help lists every verb, so a new verb must land here too
-    for name in verbs.OBSERVE + verbs.ACT + verbs.OWNER + ("clipboard", "serve"):
+    for name in verbs.OBSERVE + verbs.ACT + verbs.OWNER + ("clipboard", "serve", "browser"):
         assert f"  {name}" in cli._USAGE, name
 
 
@@ -328,7 +328,7 @@ def test_clipboard_needs_the_same_opt_in_the_server_needs(stub, monkeypatch, cap
     (["window_layout"], "window_layout",
      {"monitors": [], "windows": [], "overlapping": [], "off_screen": []}, {}),
     (["region_changed", "0,0 10x10", "--timeout", "2", "--poll", "0.5"], "region_changed",
-     {"changed": False, "detail": "nothing"},
+     {"changed": True, "detail": "landed"},  # a timeout is exit 4: see exit_for's test
      {"region": "0,0 10x10", "timeout": 2.0, "poll": 0.5}),
     (["frame_diff", "--cols", "2", "--rows", "1"], "frame_diff",
      {"sheet": "/tmp/s.png", "source": {}, "motion": {}, "tiles": [],
@@ -394,6 +394,9 @@ def test_no_result_is_exit_four():
     assert verbs.exit_for("sequence", "sequence: all 3/3 steps ran\n[0] ...") == 0
     assert verbs.exit_for("text_find", {"matches": 0, "results": []}) == 4
     assert verbs.exit_for("text_find", {"matches": 1}) == 0
+    # a region wait that timed out changed nothing: the documented exit 4
+    assert verbs.exit_for("region_changed", {"changed": False, "polls": 3}) == 4
+    assert verbs.exit_for("region_changed", {"changed": True}) == 0
     # a rehearsal is a result, whatever the tool
     assert verbs.exit_for("launch", "DRY RUN, nothing was delivered: would run kitty") == 0
 

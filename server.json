@@ -97,6 +97,31 @@
           "name": "HYPRANIUM_DRYRUN",
           "description": "Set to 1 for a rehearsal: every acting tool validates its arguments and runs every trust guard, then reports what it would have done and delivers no input.",
           "default": "0"
+        },
+        {
+          "name": "HYPRANIUM_LAUNCH_A11Y",
+          "description": "Set to 1 to export the toolkits' accessibility variables (GTK, Qt, Firefox and Chromium) for every app app_launch starts. Off by default; Chromium-based apps already get their tree on through HYPRANIUM_CHROMIUM_A11Y.",
+          "default": "0"
+        },
+        {
+          "name": "HYPRANIUM_MAX_IMAGE_BYTES",
+          "description": "The byte budget of an inline capture in image mode: a larger one is degraded (format first, then resolution) to fit it. 700000 by default.",
+          "default": "700000"
+        },
+        {
+          "name": "HYPRANIUM_MAX_IMAGE_EDGE",
+          "description": "The longest edge, in pixels, of an inline capture in image mode, so the host never downscales it under the model. 1568 by default.",
+          "default": "1568"
+        },
+        {
+          "name": "HYPRANIUM_AGENT_FILL",
+          "description": "How many apps the agent may open on one agent workspace before app_launch takes the next one. A whole number of 1 or more, 1 by default.",
+          "default": "1"
+        },
+        {
+          "name": "HYPRANIUM_BROWSER_DIR",
+          "description": "Point the browser bridge at another socket directory instead of XDG_RUNTIME_DIR/hypranium (a throwaway browser, say). Unset means the default.",
+          "placeholder": "/run/user/1000/hypranium"
         }
       ]
     }

@@ -126,8 +126,9 @@ Keep hypruse's CLI verbs and their exit-code contract.
 ## 8. Activity indicator (live desktop only)
 
 - The server writes state to `$XDG_RUNTIME_DIR/hypranium/state.json`:
-  `{"mode": "live|nested", "state": "idle|observing|controlling|waiting", "tool": "...", "since": "..."}`
-- Waybar custom module (`custom/ultron`) reads it: hidden when idle; blue dot + `ULTRA` when observing; orange when controlling; amber when waiting on the human.
+  `{"mode": "live|nested", "state": "idle|observing|controlling|waiting", "tool": "...", "pid": 1234, "since": "..."}`
+  (`pid` is the server's, so the bar can hide a state a dead server left behind)
+- Waybar custom module (`custom/hypranium`) reads it: hidden when idle; blue dot + `ULTRA` when observing; orange when controlling; amber when waiting on the human.
 - Nested sessions write no indicator - the human isn't looking at them.
 - Optional layer-shell pill later if a bar module is not visible enough.
 
