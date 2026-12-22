@@ -186,6 +186,8 @@ def find(sh: shots.Shot, data: bytes, needle: str, min_confidence: int | None = 
     psm = PSM_SCREEN if sh.kind == "monitor" else PSM_REGION
     threshold = MIN_CONFIDENCE if min_confidence is None else min_confidence
     cap = LIMIT if limit is None else limit
+    if threshold < 0:
+        raise ValueError(f"min_confidence must be 0 or more, not {threshold}")
     if cap < 1:
         raise ValueError(f"limit must be 1 or more, not {cap}")
     words = read(data, psm, threshold, size=sh.image)

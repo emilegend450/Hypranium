@@ -149,8 +149,8 @@ def _check_ocr() -> tuple[bool, str]:
     from hypranium import ocr
 
     if not ocr.available():
-        return False, ("tesseract not found; text_find needs tesseract-ocr "
-                       "(install via your package manager)")
+        return False, ("tesseract not found; text_find needs it (tesseract-ocr on "
+                       "Debian/Ubuntu, tesseract on Arch)")
     return True, f"tesseract found ({shutil.which('tesseract')})"
 
 
@@ -1082,6 +1082,8 @@ server; for agents that run commands). Observation, works in read-only mode:
   screenshot [--window ADDR] [--region x,y,WxH] [--scale F] [--stable] [--lossless]
              [--out PATH]
   zoom X Y [--shot sN] [--size WxH] [--window ADDR] [--stable] [--lossless] [--out PATH]
+  text_find TEXT [--window ADDR] [--region x,y,WxH] [--shot sN] [--min-confidence N]
+            [--exact] [--limit N]
   ui [--window ADDR] [--name TEXT] [--all]
   marks [--window ADDR] [--name TEXT] [--out PATH]
   binds
@@ -1105,9 +1107,9 @@ which appends the effect; pointer, keyboard and click_ui take --allow-auth):
   use_bind COMBO
   sequence STEPS|@file|- [--no-stop-on-change]
   clipboard read | write TEXT|-          needs HYPRANIUM_CLIPBOARD=1
-Every tool verb takes --json (raw result, one line). click-ui, use-bind and
-wait-for are accepted spellings. Exit: 0 ok, 1 error, 2 usage, 3 refused,
-4 no result. hypranium VERB [ACTION] --help shows the flags.
+Every tool verb takes --json (raw result, one line). click-ui, use-bind,
+wait-for and text-find are accepted spellings. Exit: 0 ok, 1 error, 2 usage,
+3 refused, 4 no result. hypranium VERB [ACTION] --help shows the flags.
 
 For the owner:
   doctor         diagnose dependencies, session, protocols; exit 0 if green

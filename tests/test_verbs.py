@@ -81,6 +81,12 @@ def test_help_prints_and_exits_zero_even_with_piped_stdin(monkeypatch, capsys):
         assert "click_ui" in out and "wait_for" in out and "doctor" in out
 
 
+def test_the_usage_text_lists_every_verb():
+    # the skill promises --help lists every verb, so a new verb must land here too
+    for name in verbs.OBSERVE + verbs.ACT + verbs.OWNER + ("clipboard", "serve"):
+        assert f"  {name}" in cli._USAGE, name
+
+
 def test_version_prints_without_the_server(monkeypatch, capsys):
     monkeypatch.setattr(cli.sys, "argv", ["hypranium", "--version"])
     with pytest.raises(SystemExit) as e:

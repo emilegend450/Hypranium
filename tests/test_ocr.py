@@ -324,6 +324,11 @@ def test_find_refuses_a_limit_below_one():
         ocr.find(_shot(), b"IMG", "Send", limit=0)
 
 
+def test_find_refuses_a_negative_min_confidence():
+    with pytest.raises(ValueError, match="min_confidence"):
+        ocr.find(_shot(), b"IMG", "Send", min_confidence=-1)
+
+
 def test_find_limit_caps_results_but_counts_every_match(monkeypatch):
     sh = _shot()
     _fake_tesseract(monkeypatch)
@@ -410,6 +415,26 @@ def test_text_find_freshens_a_window_before_capturing_it(monkeypatch):
     _fake_tesseract(monkeypatch)
     srv.text_find("Send", window="0xa1")
     assert fresh == ["0xa1"]
+
+
+def test_text_find_keeps_the_captures_note(monkeypatch):
+    # a hidden window's capture may be stale: the note must reach the result,
+    # never be dropped with the metadata
+    note = ("not on screen (no monitor is showing its workspace 9): it may show how it "
+            "last looked, and a click at these points hits what is shown there")
+    monkeypatch.setattr(srv, "_resolve_window", lambda w: {"address": "0xa1"})
+    monkeypatch.setattr(srv, "_freshen", lambda client: None)
+
+    def grab(window="", region="", scale=0.0, stable=False, lossless=False):
+        meta = {"target": "window", "window": "0xa1", "geometry": [0, 0, 100, 100],
+                "image": [100, 100], "format": "jpeg", "scale": 1.0,
+                "visible": False, "note": note}
+        meta["_shot"] = {"raw": [], "views": {}, "monitor": "eDP-1", "stable_id": ""}
+        return b"\xff\xd8jpeg", meta
+
+    monkeypatch.setattr(srv, "_grab_env", grab)
+    _fake_tesseract(monkeypatch)
+    assert srv.text_find("Send", window="0xa1")["note"] == note
 
 
 def test_text_find_validates_its_thresholds():

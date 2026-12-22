@@ -520,7 +520,10 @@ def text_find(
     _register_shot(meta)
     trust.notify_capture()  # HYPRANIUM_MARK: flash an on-screen notice, rate-limited
     trust.remember_seat()  # a fresh capture re-arms the strict seat guard
-    return ocr.find(shots.get(meta["shot"]), data, text, min_confidence, exact, limit)
+    result = ocr.find(shots.get(meta["shot"]), data, text, min_confidence, exact, limit)
+    if meta.get("note"):  # e.g. a window not on screen: its pixels may be stale
+        result["note"] = meta["note"]
+    return result
 
 
 def _resolve_window(window: str) -> dict[str, Any]:
