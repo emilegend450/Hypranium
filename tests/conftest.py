@@ -126,6 +126,17 @@ def foreground_by_default(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def live_session_by_default(monkeypatch):
+    """HYPRANIUM_SESSION=live unless a test says otherwise.
+
+    Nested is the product default, and a unit test that hit it would try to
+    start a real nested compositor. Tests of nested mode set it (or delete
+    it) themselves.
+    """
+    monkeypatch.setenv("HYPRANIUM_SESSION", "live")
+
+
+@pytest.fixture(autouse=True)
 def no_live_hyprland_socket(monkeypatch):
     """hyprctl finds no Hyprland request socket, unless a test says otherwise,
     so hyprctl._run takes the binary route that tests already stub.

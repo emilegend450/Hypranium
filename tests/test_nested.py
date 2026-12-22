@@ -1,0 +1,522 @@
+"""The nested agent desktop: the private environment, the compositor command,
+teardown, stale cleanup, helpers and resize - with fake processes and
+sockets, never a real compositor (unit tests never start one)."""
+
+import os
+import signal
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from hypranium import session
+
+
+class FakeProc:
+    """What start() and stop() need from a Popen: a pid, a poll, and the
+    kill calls (with os.getpgid patched away, stop() uses these)."""
+
+    def __init__(self, pid: int) -> None:
+        self.pid = pid
+        self.returncode = None
+        self.terminated = False
+        self.killed = False
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        self.terminated = True
+        self.returncode = -15
+
+    def kill(self):
+        self.killed = True
+        self.returncode = -9
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+@pytest.fixture(autouse=True)
+def no_real_process_groups(monkeypatch):
+    """The fake pids must never resolve to a real process group here: a
+    killpg on this machine's group would kill the test run itself."""
+    def gone(pid):
+        raise ProcessLookupError(pid)
+
+    monkeypatch.setattr(session.os, "getpgid", gone)
+
+
+@pytest.fixture(autouse=True)
+def clean_nested_state(monkeypatch):
+    monkeypatch.setattr(session, "_nested", None)
+
+
+@pytest.fixture
+def spawned(tmp_path, monkeypatch):
+    """Fake dbus-daemon and Hyprland processes: every Popen call is recorded
+    with its env, and leaves the sockets start() waits for on disk."""
+    calls = []
+
+    def fake_popen(argv, **kwargs):
+        calls.append((argv, kwargs))
+        runtime = Path(kwargs["env"]["XDG_RUNTIME_DIR"])
+        if argv[0] == "dbus-daemon":
+            (runtime / "bus").touch()
+            return FakeProc(40001)
+        instance = runtime / "hypr" / f"nested_{len(calls)}_1"
+        instance.mkdir(parents=True)
+        (instance / ".socket.sock").touch()
+        (runtime / "wayland-1").touch()
+        return FakeProc(40002)
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(session, "_runtime_root", lambda: tmp_path)
+    return calls
+
+
+def compositor_calls(spawned):
+    return [(argv, kwargs) for argv, kwargs in spawned if not argv[0].startswith("dbus")]
+
+
+def started(tmp_path, monkeypatch, mode="nested"):
+    host = tmp_path / "host"
+    host.mkdir(exist_ok=True)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(host))
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/host/bus")
+    monkeypatch.setenv("AT_SPI_BUS_ADDRESS", "unix:path=/host/atspi")
+    monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    (host / "wayland-0").touch()
+    desktop = session.NestedSession(mode)
+    desktop.start()
+    return desktop, host
+
+
+# --- the config and the command line -------------------------------------------
+
+
+def test_config_is_explicit_and_starts_nothing(monkeypatch):
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    conf = session.NestedSession("nested", 800, 600).config_text()
+    for name in ("HEADLESS-1", "WL-1"):  # both backends' output names
+        assert f"monitor = {name}, 800x600@60, 0x0, 1" in conf
+    assert "preferred" not in conf
+    assert not [ln for ln in conf.splitlines() if ln.strip().startswith("exec")]
+
+
+def test_the_command_runs_our_own_config(monkeypatch):
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    desktop = session.NestedSession("nested")
+    desktop.runtime_dir = Path("/run/hypranium-test")
+    assert desktop.command() == [
+        "Hyprland", "--config", "/run/hypranium-test/config/hypr/hyprland.conf",
+    ]
+
+
+# --- start ---------------------------------------------------------------------
+
+
+def test_start_builds_a_private_session(tmp_path, monkeypatch, spawned):
+    desktop, host = started(tmp_path, monkeypatch)
+    try:
+        runtime = desktop.runtime_dir
+        assert runtime is not None and runtime.parent == tmp_path
+        assert runtime.stat().st_mode & 0o777 == 0o700
+        assert (runtime / ".pid").read_text() == str(os.getpid())
+        # this process targets the nested instance, never the host's
+        assert os.environ["XDG_RUNTIME_DIR"] == str(runtime)
+        assert os.environ["HYPRLAND_INSTANCE_SIGNATURE"] == "nested_2_1"
+        assert os.environ["WAYLAND_DISPLAY"] == "wayland-1"
+        assert os.environ["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={runtime / 'bus'}"
+        assert "AT_SPI_BUS_ADDRESS" not in os.environ
+        # hidden: the compositor is headless, with the private bus and config
+        argv, kwargs = compositor_calls(spawned)[0]
+        assert argv == ["Hyprland", "--config", str(runtime / "config" / "hypr" / "hyprland.conf")]
+        assert kwargs["env"]["XDG_RUNTIME_DIR"] == str(runtime)
+        assert kwargs["env"]["XDG_CONFIG_HOME"] == str(runtime / "config")
+        assert kwargs["env"]["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={runtime / 'bus'}"
+        assert "WAYLAND_DISPLAY" not in kwargs["env"]
+        assert "AT_SPI_BUS_ADDRESS" not in kwargs["env"]
+        assert "HYPRLAND_INSTANCE_SIGNATURE" not in kwargs["env"]
+        assert not (runtime / "host-wayland-0").exists()  # no host socket drawn
+        assert kwargs["env"]["HOME"] == os.environ.get("HOME")  # shared: real documents
+    finally:
+        desktop.stop()
+    assert not runtime.exists()
+    assert os.environ["XDG_RUNTIME_DIR"] == str(host)
+    assert os.environ["AT_SPI_BUS_ADDRESS"] == "unix:path=/host/atspi"
+
+
+def test_nested_window_links_the_host_socket(tmp_path, monkeypatch, spawned):
+    desktop, host = started(tmp_path, monkeypatch, mode="nested-window")
+    try:
+        link = desktop.runtime_dir / "host-wayland-0"
+        assert link.is_symlink()
+        assert link.resolve() == (host / "wayland-0").resolve()
+        _argv, kwargs = compositor_calls(spawned)[0]
+        assert kwargs["env"]["WAYLAND_DISPLAY"] == "host-wayland-0"
+        # the process itself targets the nested compositor, not the host
+        assert os.environ["WAYLAND_DISPLAY"] == "wayland-1"
+    finally:
+        desktop.stop()
+
+
+def test_nested_window_without_a_host_session_refuses(tmp_path, monkeypatch, spawned):
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    desktop = session.NestedSession("nested-window")
+    with pytest.raises(session.NestedError, match="nested-window"):
+        desktop.start()
+    assert desktop.runtime_dir is None
+    assert list(tmp_path.glob(f"{session.NESTED_PREFIX}*")) == []
+
+
+def test_no_compositor_installed_is_an_honest_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(session, "_runtime_root", lambda: tmp_path)
+
+    def fake_popen(argv, **kwargs):
+        if argv[0] == "dbus-daemon":
+            Path(kwargs["env"]["XDG_RUNTIME_DIR"], "bus").touch()
+            return FakeProc(40001)
+        raise FileNotFoundError(argv[0])
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    desktop = session.NestedSession("nested")
+    with pytest.raises(session.NestedError, match="Hyprland"):
+        desktop.start()
+    assert desktop.runtime_dir is None
+
+
+def test_a_lowercase_compositor_binary_is_tried(tmp_path, monkeypatch):
+    monkeypatch.setattr(session, "_runtime_root", lambda: tmp_path)
+    tried = []
+
+    def fake_popen(argv, **kwargs):
+        tried.append(argv[0])
+        runtime = Path(kwargs["env"]["XDG_RUNTIME_DIR"])
+        if argv[0] == "dbus-daemon":
+            (runtime / "bus").touch()
+            return FakeProc(40001)
+        if argv[0] == "Hyprland":
+            raise FileNotFoundError(argv[0])
+        instance = runtime / "hypr" / "nested_1_1"
+        instance.mkdir(parents=True)
+        (instance / ".socket.sock").touch()
+        (runtime / "wayland-1").touch()
+        return FakeProc(40002)
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    desktop = session.NestedSession("nested")
+    try:
+        desktop.start()
+        assert tried[-2:] == ["Hyprland", "hyprland"]
+    finally:
+        desktop.stop()
+
+
+def test_a_compositor_that_never_comes_up_is_cleaned_up(tmp_path, monkeypatch):
+    monkeypatch.setattr(session, "_runtime_root", lambda: tmp_path)
+    monkeypatch.setattr(session, "_START_TIMEOUT", 0.0)
+
+    def fake_popen(argv, **kwargs):
+        if argv[0] == "dbus-daemon":
+            Path(kwargs["env"]["XDG_RUNTIME_DIR"], "bus").touch()
+            return FakeProc(40001)
+        return FakeProc(40002)  # alive, but it never makes its sockets
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    desktop = session.NestedSession("nested")
+    with pytest.raises(session.NestedError, match="did not come up"):
+        desktop.start()
+    assert desktop.runtime_dir is None
+    assert list(tmp_path.glob(f"{session.NESTED_PREFIX}*")) == []
+
+
+def test_a_compositor_that_exits_is_reported_with_its_code(tmp_path, monkeypatch):
+    monkeypatch.setattr(session, "_runtime_root", lambda: tmp_path)
+
+    def fake_popen(argv, **kwargs):
+        if argv[0] == "dbus-daemon":
+            Path(kwargs["env"]["XDG_RUNTIME_DIR"], "bus").touch()
+            return FakeProc(40001)
+        proc = FakeProc(40002)
+        proc.returncode = 1
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    desktop = session.NestedSession("nested")
+    with pytest.raises(session.NestedError, match="exited during startup"):
+        desktop.start()
+    assert desktop.runtime_dir is None
+
+
+def test_no_dbus_daemon_is_an_honest_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(session, "_runtime_root", lambda: tmp_path)
+
+    def fake_popen(argv, **kwargs):
+        raise FileNotFoundError(argv[0])
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    desktop = session.NestedSession("nested")
+    with pytest.raises(session.NestedError, match="dbus"):
+        desktop.start()
+    assert desktop.runtime_dir is None
+
+
+# --- teardown ------------------------------------------------------------------
+
+
+def test_stop_terminates_the_group_and_removes_the_dir(tmp_path, monkeypatch, spawned):
+    desktop, _host = started(tmp_path, monkeypatch)
+    compositor, dbus = desktop.compositor_proc, desktop.dbus_proc
+    runtime = desktop.runtime_dir
+    desktop.stop()
+    assert compositor.terminated and dbus.terminated
+    assert compositor.killed is False  # a clean exit needs no SIGKILL
+    assert not runtime.exists()
+    assert desktop.compositor_proc is None and desktop.dbus_proc is None
+
+
+def test_stop_terminates_helpers_bound_to_the_dir(tmp_path, monkeypatch, spawned):
+    desktop, _host = started(tmp_path, monkeypatch)
+    monkeypatch.setattr(session, "_bound_pids", lambda runtime, **kwargs: [4242])
+    killed = []
+
+    def fake_kill(pid, sig):
+        killed.append((pid, sig))
+        if sig == 0:  # gone right after the SIGTERM
+            raise ProcessLookupError
+
+    monkeypatch.setattr(session.os, "kill", fake_kill)
+    desktop.stop()
+    assert (4242, signal.SIGTERM) in killed
+    assert (4242, signal.SIGKILL) not in killed
+
+
+def test_a_helper_that_lingers_is_killed(tmp_path, monkeypatch, spawned):
+    desktop, _host = started(tmp_path, monkeypatch)
+    monkeypatch.setattr(session, "_bound_pids", lambda runtime, **kwargs: [4242])
+    monkeypatch.setattr(session, "_STOP_TIMEOUT", 0.0)
+    killed = []
+    monkeypatch.setattr(session.os, "kill", lambda pid, sig: killed.append((pid, sig)))
+    desktop.stop()
+    assert (4242, signal.SIGTERM) in killed
+    assert (4242, signal.SIGKILL) in killed
+
+
+def test_a_document_portal_mount_is_unmounted_before_removal(tmp_path, monkeypatch):
+    # deleting through the FUSE mount could touch the owner's real documents
+    runtime = tmp_path / "runtime"
+    (runtime / "doc").mkdir(parents=True)
+    ran = []
+
+    class Done:
+        returncode = 0
+
+    monkeypatch.setattr(session.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(session.subprocess, "run",
+                        lambda argv, **kwargs: (ran.append(argv), Done())[1])
+    session._unmount_doc_portal(runtime)
+    assert ran and ran[0][:3] == ["fusermount3", "-u", "-z"] and ran[0][3] == str(runtime / "doc")
+
+
+def test_bound_pids_read_environ_and_cmdline(tmp_path):
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    proc_root = tmp_path / "proc"
+
+    def fake_pid(pid, environ=b"", cmdline=b""):
+        d = proc_root / str(pid)
+        d.mkdir(parents=True)
+        (d / "environ").write_bytes(environ)
+        (d / "cmdline").write_bytes(cmdline)
+
+    fake_pid(101, environ=f"XDG_RUNTIME_DIR={runtime}\0FOO=1".encode())
+    fake_pid(102, cmdline=f"dbus-daemon --address=unix:path={runtime}/bus".encode())
+    fake_pid(103, environ=b"UNRELATED=1")
+    fake_pid(os.getpid(), environ=f"XDG_RUNTIME_DIR={runtime}".encode())
+    (proc_root / "self").mkdir()  # not a pid
+    assert sorted(session._bound_pids(runtime, proc_root)) == [101, 102]
+
+
+# --- stale dirs ----------------------------------------------------------------
+
+
+def test_cleanup_stale_removes_only_dead_owners(tmp_path, monkeypatch):
+    def make(name, pid):
+        d = tmp_path / f"{session.NESTED_PREFIX}{name}"
+        d.mkdir()
+        if pid is not None:
+            (d / ".pid").write_text(str(pid))
+        (d / "wayland-1").touch()
+        return d
+
+    dead = make("dead", 999999)
+    live = make("live", os.getpid())
+    unmarked = make("unmarked", None)
+    junk = make("junk", "not-a-pid")
+
+    def fake_kill(pid, sig):
+        if pid == 999999:
+            raise ProcessLookupError
+
+    monkeypatch.setattr(session.os, "kill", fake_kill)
+    monkeypatch.setattr(session, "_bound_pids", lambda runtime, **kwargs: [])
+    assert session.cleanup_stale(tmp_path) == [dead]
+    assert not dead.exists()
+    assert live.exists() and unmarked.exists() and junk.exists()
+
+
+def test_cleanup_stale_leaves_a_live_owner_alone(tmp_path, monkeypatch):
+    d = tmp_path / f"{session.NESTED_PREFIX}live"
+    d.mkdir()
+    (d / ".pid").write_text(str(os.getpid()))
+    assert session.cleanup_stale(tmp_path) == []
+    assert d.exists()
+
+
+# --- process-wide session ------------------------------------------------------
+
+
+def test_ensure_session_env_in_nested_mode_never_adopts_the_host(tmp_path, monkeypatch):
+    host = tmp_path / "hypr" / "host_sig"
+    host.mkdir(parents=True)
+    (host / ".socket.sock").touch()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.delenv("HYPRANIUM_SESSION", raising=False)  # the default: nested
+    monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
+    called = []
+    monkeypatch.setattr(session, "ensure_nested", lambda: called.append(True))
+    session.ensure_session_env()
+    assert called == [True]
+    assert "HYPRLAND_INSTANCE_SIGNATURE" not in os.environ
+
+
+def test_ensure_nested_starts_one_desktop(monkeypatch):
+    starts = []
+
+    class FakeNested:
+        def __init__(self, mode="nested", width=None, height=None):
+            self.mode = mode
+            self.running = True
+
+        def start(self):
+            starts.append(self.mode)
+
+    registered = []
+    monkeypatch.setattr(session, "NestedSession", FakeNested)
+    monkeypatch.setattr(session.atexit, "register", registered.append)
+    monkeypatch.setattr("hypranium.safety.on_shutdown", lambda fn: None)
+    monkeypatch.setenv("HYPRANIUM_SESSION", "nested-window")
+    first = session.ensure_nested()
+    assert session.ensure_nested() is first  # one desktop per process
+    assert starts == ["nested-window"]
+    assert registered == [session.stop_nested]
+
+
+def test_require_nested_refuses_outside_a_nested_session(monkeypatch):
+    with pytest.raises(session.NestedError, match="no nested desktop"):
+        session.require_nested()
+    monkeypatch.setenv("HYPRANIUM_SESSION", "live")
+    with pytest.raises(session.NestedError, match="live"):
+        session.require_nested()
+
+
+def test_status_names_the_target(tmp_path, monkeypatch, spawned):
+    desktop, _host = started(tmp_path, monkeypatch)
+    monkeypatch.setenv("HYPRANIUM_SESSION", "nested")
+    monkeypatch.setattr(session, "_nested", desktop)
+    try:
+        monkeypatch.setattr(session, "_nested_clients", lambda: [])
+        status = session.status()
+        assert status["mode"] == "nested"
+        assert status["compositor"]["nested"] is True
+        assert status["compositor"]["running"] is True
+        assert status["compositor"]["resolution"] == "1280x720"
+        assert status["target"]["instance"] == os.environ["HYPRLAND_INSTANCE_SIGNATURE"]
+        assert status["target"]["runtime_dir"] == str(desktop.runtime_dir)
+        assert status["managed_apps"] == []
+    finally:
+        desktop.stop()
+
+
+def test_status_in_a_live_session_lists_managed_apps(monkeypatch):
+    monkeypatch.setenv("HYPRANIUM_SESSION", "live")
+    monkeypatch.setattr(session, "_nested_clients", lambda: [
+        {"address": "0x1", "class": "kitty", "pid": 7, "workspace": {"id": 3, "name": "3"}},
+        {"address": "0x2", "class": "firefox", "pid": 8, "workspace": {"id": 1, "name": "1"}},
+    ])
+    from hypranium import trust
+    monkeypatch.setattr(trust, "owned", lambda: {"0x1"})
+    status = session.status()
+    assert status["mode"] == "live"
+    assert status["compositor"] == {"kind": "hyprland", "nested": False, "running": True}
+    assert status["managed_apps"] == [{"class": "kitty", "pid": 7, "workspace": 3}]
+
+
+def test_status_without_a_nested_desktop_does_not_read_the_host(monkeypatch):
+    monkeypatch.setenv("HYPRANIUM_SESSION", "nested")
+    monkeypatch.setattr(session, "_nested_clients", _boom)
+    status = session.status()
+    assert status["compositor"]["running"] is False
+    assert status["target"] is None  # the host's variables are not a target here
+    assert status["managed_apps"] == []
+
+
+def _boom():
+    raise AssertionError("the host desktop was read in nested mode")
+
+
+# --- resize --------------------------------------------------------------------
+
+
+def test_resize_refuses_while_windows_are_open(tmp_path, monkeypatch, spawned):
+    desktop, _host = started(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(session, "_nested_clients", lambda: [{"address": "0x1"}])
+        with pytest.raises(session.NestedError, match="window"):
+            desktop.resize(800, 600)
+        assert (desktop.width, desktop.height) == (1280, 720)
+        assert len(compositor_calls(spawned)) == 1  # not restarted
+    finally:
+        desktop.stop()
+
+
+def test_resize_restarts_the_output_and_verifies_it(tmp_path, monkeypatch, spawned):
+    desktop, _host = started(tmp_path, monkeypatch)
+    try:
+        old_instance = desktop.instance
+        monkeypatch.setattr(session, "_nested_clients", lambda: [])
+        from hypranium import hyprctl
+        monkeypatch.setattr(hyprctl, "query", lambda what: [{"width": 800, "height": 600}])
+        assert "now 800x600" in desktop.resize(800, 600)
+        assert (desktop.width, desktop.height) == (800, 600)
+        assert "monitor = HEADLESS-1, 800x600@60" in desktop.config_text()
+        assert len(compositor_calls(spawned)) == 2
+        assert desktop.instance != old_instance
+        assert os.environ["HYPRLAND_INSTANCE_SIGNATURE"] == desktop.instance
+        assert os.environ["WAYLAND_DISPLAY"] == desktop.wayland_display
+    finally:
+        desktop.stop()
+
+
+def test_resize_reports_an_output_that_kept_the_old_size(tmp_path, monkeypatch, spawned):
+    desktop, _host = started(tmp_path, monkeypatch)
+    monkeypatch.setattr(session, "_nested_clients", lambda: [])
+    from hypranium import hyprctl
+    monkeypatch.setattr(hyprctl, "query", lambda what: [{"width": 1280, "height": 720}])
+    with pytest.raises(session.NestedError, match="1280x720"):
+        desktop.resize(800, 600)
+    assert desktop.runtime_dir is None  # dropped rather than left half-alive
+
+
+def test_resize_in_dry_run_changes_nothing(tmp_path, monkeypatch, spawned):
+    desktop, _host = started(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(session, "_nested_clients", lambda: [])
+        plan = desktop.resize(800, 600, dry=True)
+        assert plan.startswith("DRY RUN")
+        assert (desktop.width, desktop.height) == (1280, 720)
+        assert len(compositor_calls(spawned)) == 1
+    finally:
+        desktop.stop()

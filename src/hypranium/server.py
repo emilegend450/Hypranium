@@ -4058,6 +4058,29 @@ def health_check() -> str:
     return f"{report}\n(doctor exit {code})"
 
 
+@journal.journaled("observe")
+def session_status() -> dict[str, Any]:
+    """Which desktop this session is: `mode` (nested, nested-window or
+    live), the `compositor` (nested or the host's, running, pid and
+    resolution), the `target` every action goes to (runtime dir, instance
+    signature, Wayland display; null when nested with nothing running) and
+    `managed_apps`, the windows hypranium opened there. In nested mode
+    nothing it names is the human's desktop."""
+    return session.status()
+
+
+@journal.journaled("act")
+def desktop_resize(width: int, height: int) -> str:
+    """Restart the nested desktop's output at WIDTH x HEIGHT pixels (PRD
+    section 6). Only in a nested session, and refused while any window is
+    open: the compositor restart closes them. The private bus, the runtime
+    dir and the apps' files stay; the resolution is verified after the
+    restart, never assumed."""
+    if not (1 <= width <= 8192 and 1 <= height <= 8192):
+        raise ValueError(f"{width}x{height}: width and height are pixels, 1 to 8192")
+    return session.require_nested().resize(width, height, dry=journal.dry_run())
+
+
 # The one tool that both reads and writes: a clipboard READ is the agent
 # looking at something the human owns (an observation a privacy audit
 # wants), a WRITE changes state (an action replay re-issues).
@@ -5157,7 +5180,9 @@ _READONLY_DOCS = {
 # descriptions at registration time, hence the swap first). Acting tools
 # register only outside read-only mode; clipboard is double-gated: opt-in
 # env, never read-only.
-_OBSERVE_TOOLS = (desktop, screenshot, zoom, ui, marks, binds, wait_for, health_check)
+_OBSERVE_TOOLS = (
+    desktop, screenshot, zoom, ui, marks, binds, wait_for, health_check, session_status,
+)
 if READONLY:
     for _observe_tool in _OBSERVE_TOOLS:
         _observe_tool.__doc__ = _READONLY_DOCS.get(
@@ -5176,6 +5201,8 @@ _TITLES = {
     "binds": "List keybinds",
     "wait_for": "Wait for a desktop event",
     "health_check": "Diagnose the setup",
+    "session_status": "Session status",
+    "desktop_resize": "Resize the nested desktop",
     "pointer": "Mouse",
     "keyboard": "Keyboard",
     "click_ui": "Click or set a control by name",
@@ -5349,7 +5376,7 @@ def build_app() -> Any:
         ), structured_output=False)(registered)
     if not READONLY:
         acting = [pointer, keyboard, click_ui, window_act, workspace_act, launch, use_bind,
-                  sequence]
+                  sequence, desktop_resize]
         if CLIPBOARD:
             acting.append(clipboard)
         for acting_tool in acting:

@@ -1,6 +1,8 @@
 import os
 import time
 
+import pytest
+
 from hypranium import session
 
 
@@ -61,3 +63,32 @@ def test_graceful_when_nothing_to_discover(tmp_path, monkeypatch):
 
     assert "HYPRLAND_INSTANCE_SIGNATURE" not in os.environ
     assert "WAYLAND_DISPLAY" not in os.environ
+
+
+# --- which desktop this process is for (PRD section 6) -------------------------
+
+
+def test_nested_is_the_default(monkeypatch):
+    monkeypatch.delenv("HYPRANIUM_SESSION", raising=False)
+    assert session.requested_mode() == "nested"
+    assert session.mode() == "nested"
+
+
+@pytest.mark.parametrize("raw, want, view", [
+    ("live", "live", "live"),
+    ("LIVE", "live", "live"),
+    ("nested", "nested", "nested"),
+    ("nested-window", "nested-window", "nested"),
+    # a typo must never attach the agent to the human's desktop
+    ("bogus", "nested", "nested"),
+])
+def test_mode_resolution(monkeypatch, raw, want, view):
+    monkeypatch.setenv("HYPRANIUM_SESSION", raw)
+    assert session.requested_mode() == want
+    assert session.mode() == view
+
+
+def test_the_old_env_name_still_counts(monkeypatch):
+    monkeypatch.delenv("HYPRANIUM_SESSION", raising=False)
+    monkeypatch.setenv("HYPRUSE_SESSION", "live")
+    assert session.requested_mode() == "live"
