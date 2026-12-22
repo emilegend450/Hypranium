@@ -341,6 +341,17 @@ def _agent_window_note() -> tuple[bool, str]:
     )
 
 
+def _browser_note() -> tuple[bool, str]:
+    """Informational: the optional Chrome extension bridge, and whether its
+    native host is registered. `hypranium browser status` connects to it."""
+    from hypranium import browser
+
+    if not browser.registered():
+        return True, "browser bridge not installed (optional): hypranium browser install"
+    return True, ("browser bridge installed; hypranium browser status checks a running "
+                  "browser")
+
+
 def _mode_note() -> tuple[bool, str]:
     parts = []
     if env.get("READONLY", "").lower() in ("1", "true", "yes", "on"):
@@ -374,6 +385,7 @@ CHECKS = (
     ("accessibility", _check_accessibility),
     ("chromium", _chromium_note),
     ("agent windows", _agent_window_note),
+    ("browser", _browser_note),
     ("mode", _mode_note),
     ("skill", _skill_note),
 )
@@ -439,6 +451,9 @@ def a11y_cmd(state: str) -> int:
         print(f"session accessibility switch: {_onoff(before)}")
         print(f"HYPRANIUM_LAUNCH_A11Y: {'on' if _flag_on('LAUNCH_A11Y') else 'off'} "
               "in this environment")
+        print(f"HYPRANIUM_CHROMIUM_A11Y: "
+              f"{'off' if env.get('CHROMIUM_A11Y') == '0' else 'on'} "
+              "(Chromium-based launches get --force-renderer-accessibility)")
         return 0
     if _flag_on("READONLY"):
         print("HYPRANIUM_READONLY is set: refusing to change the session accessibility switch")
@@ -1154,6 +1169,7 @@ For the owner:
   replay         re-issue a journal's actions through the same guards;
                  prints the plan and stops unless --execute is given
   skill          path | install [--agent NAME] [--copy] | uninstall
+  browser        install | uninstall | status: the Chrome extension bridge
   a11y [on|off]  the session-wide accessibility switch Chromium, Electron,
                  Firefox and Qt 6 read; bare, it prints its state
   serve          the MCP stdio server, explicitly

@@ -76,7 +76,8 @@ def _runtime_dir() -> Path:
 def host_runtime_dir() -> Path:
     """The runtime dir of the process that started this one: the human's,
     even while a nested desktop has replaced XDG_RUNTIME_DIR. What must stay
-    visible to them (the activity beacon, `hypranium stop`) lives there."""
+    visible to them (the activity beacon, `hypranium stop`, the browser
+    bridge's socket) lives there."""
     if _nested is not None and _nested._saved_env:
         saved = _nested._saved_env.get("XDG_RUNTIME_DIR")
         # the host may have had none: fall back to where a session's is,

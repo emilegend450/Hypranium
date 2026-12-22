@@ -38,6 +38,11 @@
           "default": "0"
         },
         {
+          "name": "HYPRANIUM_CHROMIUM_A11Y",
+          "description": "Set to 0 to launch Chromium-based apps (Chrome, Electron, ...) exactly as given. By default app_launch starts them with ACCESSIBILITY_ENABLED=1 and --force-renderer-accessibility, which cannot be turned on later, so their page content reaches the accessibility tree.",
+          "default": "1"
+        },
+        {
           "name": "HYPRANIUM_CONFINE",
           "description": "Restrict input to a scope of windows and refuse everything outside it: 'launched' (only windows hypranium opened this session), 'class:firefox,kitty', or 'workspace:3,special:notes'. Unset means no confinement.",
           "placeholder": "launched"

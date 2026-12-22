@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 import traceback
+import urllib.parse
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Literal, NoReturn, get_args
@@ -30,6 +31,9 @@ from typing import Any, Literal, NoReturn, get_args
 from hypranium import (
     __version__,
     a11y,
+    browser,
+    cdp,
+    chromium,
     dialogs,
     env,
     events,
@@ -83,6 +87,11 @@ WindowAction = Literal[
 WorkspaceAction = Literal["workspace", "move_window", "toggle_special"]
 _WORKSPACE_ACTIONS = frozenset(get_args(WorkspaceAction))
 ClipboardAction = Literal["read", "write"]
+BrowserAction = Literal[
+    "tabs", "snapshot", "click", "type", "scroll", "open", "activate", "close", "back",
+    "forward",
+]
+CdpAction = Literal["targets", "evaluate", "console", "screenshot", "navigate"]
 WaitState = Literal["", "present", "gone", "enabled", "checked", "focused"]
 Assertion = Literal[
     "window_exists", "window_focused", "workspace_active",
@@ -4081,11 +4090,20 @@ def _own_rule(command: str) -> tuple[str, str]:
 
 
 def _with_a11y_env(command: str) -> str:
+    """The command with its accessibility tree on, which cannot be turned on
+    once the app runs: a Chromium-based app (Electron, CEF, a browser) is
+    started with ACCESSIBILITY_ENABLED=1 and --force-renderer-accessibility
+    (HYPRANIUM_CHROMIUM_A11Y=0 leaves it as given), and HYPRANIUM_LAUNCH_A11Y
+    exports the toolkit variables for every other app. The command's own rule
+    block stays first, where Hyprland reads it."""
+    own, rest = _own_rule(command)
+    tree = chromium.with_accessibility(rest) if env.get("CHROMIUM_A11Y", "1") != "0" else None
+    if tree:
+        return f"{own} {tree}" if own else tree
     if env.get("LAUNCH_A11Y", "").lower() not in ("1", "true", "yes", "on"):
         return command
     # the command's own rule block stays first, where Hyprland reads it:
     # behind the export it reached the shell as a command, which exits 127
-    own, rest = _own_rule(command)
     return f"{own} export {_A11Y_ENV}; {rest}" if own else f"export {_A11Y_ENV}; {command}"
 
 
@@ -4528,6 +4546,265 @@ def clipboard(action: ClipboardAction, text: str = "") -> str:
         clip.write(text)
         return f"copied {len(text)} characters to the clipboard"
     raise ValueError(f"unknown action {action!r}: read|write")
+
+
+# --- the browser ---------------------------------------------------------------
+# The bridge (browser) and the DevTools client (cdp) hold the browser logic;
+# these tools validate, guard and shape their answers like every other tool.
+
+_BROWSER_OBSERVE = ("tabs", "snapshot")
+_BROWSER_ACTIONS = get_args(BrowserAction)
+_BROWSER_KEEP = 8  # snapshots remembered, newest last
+# snapshot id -> (profile, tab id, {element id: (kind, name)}), so a click or a
+# type that names an element knows what it acted on
+_browser_snaps: dict[str, tuple[int, int, dict[str, tuple[str, str]]]] = {}
+
+
+def _browser_client(profile: int) -> browser.BrowserClient:
+    paths = browser.socket_paths()
+    if not paths:
+        raise ValueError(
+            "no browser is connected: start Chrome, Chromium or Brave with the "
+            "hypruse-browser extension loaded (hypranium browser status checks the bridge)"
+        )
+    if not 1 <= profile <= len(paths):
+        raise ValueError(f"profile {profile} is not connected: {len(paths)} browser profile"
+                         f"{'s are' if len(paths) > 1 else ' is'} (tabs lists them)")
+    return browser.BrowserClient(paths[profile - 1], timeout=5.0)
+
+
+def _remember_snapshot(profile: int, snap: dict[str, Any]) -> None:
+    named = {str(e.get("id")): (str(e.get("kind", "")), str(e.get("name", "")))
+             for e in snap.get("elements") or []}
+    _browser_snaps[str(snap.get("snapshot_id"))] = (profile, int(snap.get("tab_id", 0)), named)
+    while len(_browser_snaps) > _BROWSER_KEEP:
+        _browser_snaps.pop(next(iter(_browser_snaps)))
+
+
+def _snapshot_view(snap: dict[str, Any]) -> dict[str, Any]:
+    """A snapshot as the agent reads it: element ids with what they are,
+    without the viewport rectangles, which are not desktop coordinates."""
+    elements = []
+    for e in snap.get("elements") or []:
+        item: dict[str, Any] = {"id": e.get("id"), "kind": e.get("kind"), "name": e.get("name")}
+        if e.get("list"):
+            lst = e["list"]
+            item["item"] = f"{lst.get('index')} of {lst.get('size')} in {lst.get('group')}"
+        if not e.get("in_view", True):
+            item["below"] = True
+        elements.append(item)
+    view = snap.get("viewport") or {}
+    return {"snapshot": snap.get("snapshot_id"), "tab": snap.get("tab_id"),
+            "title": snap.get("title"), "url": snap.get("url"),
+            "headings": snap.get("headings", ""),
+            # what the page says (a confirmation, an error); hypruse-browser 0.3.0+
+            **({"text": snap["text"]} if snap.get("text") else {}),
+            "scroll": f"{view.get('scroll_y', 0)} of {view.get('scroll_height', 0)}",
+            "elements": elements}
+
+
+def _browser_failed(exc: Exception) -> NoReturn:
+    if isinstance(exc, browser.BrowserUnavailable):
+        raise ValueError(f"{exc}; hypranium browser status checks the bridge") from None
+    assert isinstance(exc, browser.BrowserError)
+    if exc.code == "stale_snapshot":
+        raise ValueError(f"the page changed since that snapshot ({exc.message}); take a new "
+                         "snapshot and use its element ids") from None
+    if exc.code == "refused":  # a password or card field, a URL that is not http(s)
+        raise trust.TrustError(f"the browser extension refused: {exc.message}") from None
+    raise ValueError(f"browser {exc.code}: {exc.message}") from None
+
+
+_BROWSER_PLAN = {
+    "click": "click {element}", "type": "type {chars} characters into {element}",
+    "scroll": "scroll {direction}", "open": "open {url} in a new tab",
+    "activate": "bring tab {tab} forward and take the focus",
+    "close": "close tab {tab}", "back": "go back in tab {tab}",
+    "forward": "go forward in tab {tab}",
+}
+
+
+@journal.journaled(lambda args: "observe" if args.get("action") in _BROWSER_OBSERVE else "act")
+@_acting
+def browser_act(
+    action: BrowserAction,
+    tab: int = 0,
+    element: str = "",
+    snapshot: str = "",
+    text: str = "",
+    submit: bool = False,
+    url: str = "",
+    direction: str = "down",
+    profile: int = 1,
+    max_elements: int = 120,
+    settle_ms: int = 0,
+) -> dict[str, Any] | list[Any] | str:
+    """Read and operate web pages in the human's own Chrome, Chromium or Brave
+    through the hypruse-browser extension (`hypranium browser install` sets it
+    up): it sees inside pages, which the accessibility tree does not, and
+    works in a tab without bringing it forward. `action`:
+    'tabs' lists every tab (id, title, url, active); 'snapshot' reads a tab's
+    page (`tab`, default the active tab; `settle_ms` waits for it to stop
+    changing) as numbered elements: links, buttons, fields, with list items
+    numbered ("2 of 20 in g3") and `text`, what the viewport shows, to read
+    a page's answer; 'click' and 'type' act on an `element` id of a
+    `snapshot` (default the latest of that tab; `text`, and `submit=true` to
+    press Enter); 'scroll' moves a page `direction` up|down|top|bottom;
+    'open' opens `url` (http/https) in a new tab that is NOT brought
+    forward; 'activate' brings `tab` forward and takes the human's focus;
+    'close', 'back' and 'forward' act on `tab`. `profile` picks among
+    connected browser profiles (1 = first). The extension refuses password
+    and card fields and never reads what a field holds. A Google account
+    chooser is an ordinary page: snapshot it and click the account row.
+    `app_launch` starts a browser; a Chromium-based one starts with its
+    accessibility tree on."""
+    safety.touch(f"browser:{action}")
+    if action not in _BROWSER_ACTIONS:
+        raise ValueError(f"unknown action {action!r}: {'|'.join(_BROWSER_ACTIONS)}")
+    acting = action not in _BROWSER_OBSERVE
+    if acting:
+        trust.guard_seat()
+        trust.guard_session_lock(True, False)
+        if trust._explicit_scope() is not None:
+            # a browser tab is not a window, so no scope can hold it (guard_use_bind)
+            raise trust.TrustError(
+                "HYPRANIUM_CONFINE is set, and a browser tab cannot be held to a window "
+                "scope, so browser actions are refused; tabs and snapshot still read it")
+    if action == "activate" and bg.mode() == bg.GUARANTEE:
+        bg.refuse("'activate' brings a browser tab forward and the browser takes the "
+                  "human's focus, which can switch their workspace to it",
+                  "snapshot, click and type work in a tab without bringing it forward")
+    if acting and action != "open" and bg.mode() == bg.GUARANTEE:
+        bg.refuse("a browser tab is the human's own window, and background mode is "
+                  "GUARANTEED: it never touches the human's screen or focus",
+                  "tabs and snapshot still read it, and open a tab in the background")
+    if action in ("click", "type"):
+        if not element:
+            raise ValueError(f"{action} needs `element`, an id from a snapshot")
+        if not snapshot:
+            mine = [s for s, (p, t, _) in _browser_snaps.items()
+                    if p == profile and (not tab or t == tab)]
+            if not mine:
+                raise ValueError("no snapshot to act on: take one first, and pass its id as "
+                                 "`snapshot` when it came from another session")
+            snapshot = mine[-1]
+        if snapshot in _browser_snaps:
+            tab = _browser_snaps[snapshot][1]
+    if action in ("close", "back", "forward", "activate") and not tab:
+        raise ValueError(f"{action} needs `tab`, an id from tabs")
+    if action == "open":
+        if not url:
+            raise ValueError("open needs `url`")
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            raise ValueError("url must be an http or https address")
+    if action == "scroll" and direction not in ("up", "down", "top", "bottom"):
+        raise ValueError("direction must be up, down, top or bottom")
+    if acting and journal.dry_run():
+        return _DRY + " " + _BROWSER_PLAN[action].format(
+            element=element, chars=len(text), direction=direction, url=url, tab=tab)
+    try:
+        with _browser_client(profile) as client:
+            tabs = client.tabs()
+            if action == "tabs":
+                return [{k: t.get(k) for k in ("id", "title", "url", "active", "window_id")}
+                        for t in tabs]
+            target = (next((t for t in tabs if t.get("id") == tab), None) if tab
+                      else next((t for t in tabs if t.get("active")), None))
+            if tab and target is None:
+                raise ValueError(f"no tab {tab} in profile {profile}; call tabs")
+            if action == "snapshot":
+                snap = client.snapshot(tab or None, max=max(1, min(max_elements, 1000)),
+                                       settle_ms=max(0, min(settle_ms, 10000)))
+                _remember_snapshot(profile, snap)
+                return _snapshot_view(snap)
+            label = f"tab {target.get('id')} ({target.get('title', '')!r})" if target else "tab"
+            if action == "click":
+                client.click(snapshot, element)
+                return f"clicked {element} in {label}"
+            if action == "type":
+                client.type(snapshot, element, text, submit=submit)
+                return (f"typed {len(text)} characters into {element} in {label}"
+                        + (" and pressed Enter" if submit else ""))
+            if action == "scroll":
+                result = client.scroll(direction, tab or None)
+                return (f"scrolled {label} {direction}; now at {result.get('scroll_y')} of "
+                        f"{result.get('scroll_height')}")
+            if action == "open":
+                return f"opened tab {client.open(url)} in the background, not brought forward"
+            if action == "activate":
+                before = _seat_now()
+                client.activate(tab)
+                trust.remember_seat()  # our own activation moved the seat on purpose
+                time.sleep(_SEAT_SETTLE)  # the compositor applies the focus a beat later
+                after = _seat_now()
+                what = "brought " + label + " forward and focused its window"
+                if before is not None and after is not None and after[:2] != before[:2]:
+                    # the one action whose purpose is the change: say it, no warning
+                    return f"{what}; the human's focus moved to {after[0]} on workspace {after[1]}"
+                return what
+            if action == "close":
+                client.close_tab(tab)
+                return f"closed {label}"
+            client.history(tab, action)
+            return f"went {action} in {label}"
+    except (browser.BrowserError, browser.BrowserUnavailable) as exc:
+        _browser_failed(exc)
+
+
+@journal.journaled(lambda args: "observe" if args.get("action") in (
+    "targets", "console", "screenshot") else "act")
+@_acting
+def browser_eval(
+    action: CdpAction,
+    port: int,
+    host: str = "",
+    target: str = "",
+    expression: str = "",
+    url: str = "",
+    seconds: float = 0,
+    timeout: float = 0,
+) -> list[Any] | dict[str, Any]:
+    """Read and steer a Chrome page through its DevTools port (CDP), for a
+    browser started with `--remote-debugging-port=PORT` and its own
+    `--user-data-dir` (Chrome ignores the port when it joins a running
+    profile). `action`: 'targets' lists the pages and workers (id, type,
+    title, url; `default` is the page used when `target` is empty);
+    'evaluate' runs `expression` in the page and returns its value;
+    'console' collects console and exception entries for `seconds`
+    (default 2, the ones logged before this call marked buffered);
+    'screenshot' captures the page as a PNG (image or saved file, as
+    `screen_shot`); 'navigate' opens `url` and waits for the load event.
+    `target` is an id, or a unique piece of a title or url. `host` is
+    loopback only; `timeout` bounds the whole call (default 10s). `targets`
+    reports the port listener's pid, executable and `user_data_dir`, as far
+    as /proc can say (best effort: an unreadable owner is a note, not a
+    refusal), so point it at a browser you started yourself (a fresh
+    --user-data-dir), since any local page could be behind the port.
+    `evaluate` is arbitrary code in that page and can read what it holds,
+    password fields included, which the auth guard cannot vet: it is an
+    acting tool, guarded like the others, not a safe read."""
+    safety.touch(f"browser_eval:{action}")
+    if action in ("evaluate", "navigate"):
+        trust.guard_seat()
+        trust.guard_session_lock(True, False)
+        if trust._explicit_scope() is not None:
+            # a page is not a window either: no scope can hold it (guard_use_bind)
+            raise trust.TrustError(
+                "HYPRANIUM_CONFINE is set, and a browser page cannot be held to a window "
+                "scope, so evaluate and navigate are refused; targets, console and "
+                "screenshot still read the page")
+        if bg.mode() == bg.GUARANTEE:
+            bg.refuse("evaluating or navigating in the human's browser can change what "
+                      "they see, and background mode is GUARANTEED",
+                      "targets, console and screenshot still read the page")
+    out = cdp.run(action, port, host=host, target=target, expression=expression,
+                  url=url, seconds=seconds, timeout=timeout)
+    if action != "screenshot":
+        return out
+    png = out.pop("png")
+    page = out.pop("target", {})
+    return _package(png, {"target": "browser", "page": page, **out, "format": "png"})
 
 
 @journal.journaled("act")
@@ -5665,6 +5942,8 @@ _TITLES = {
     "use_bind": "Run a keybind",
     "sequence": "Run several actions",
     "clipboard": "Clipboard",
+    "browser_act": "Drive the browser",
+    "browser_eval": "Evaluate in the browser page",
 }
 
 
@@ -5829,7 +6108,7 @@ def build_app() -> Any:
         ), structured_output=False)(registered)
     if not READONLY:
         acting = [pointer, keyboard, click_ui, window_act, workspace_act, launch, use_bind,
-                  sequence, desktop_resize]
+                  sequence, desktop_resize, browser_act, browser_eval]
         if CLIPBOARD:
             acting.append(clipboard)
         for acting_tool in acting:

@@ -460,3 +460,14 @@ def test_doctor_names_the_flag_for_a_browser_without_a_tree(monkeypatch):
     assert ok, detail
     assert "chromium" in detail and "~/.config/chromium-flags.conf" in detail
     assert "--force-renderer-accessibility" in detail and "Nautilus" not in detail
+
+
+def test_browser_note_reports_the_optional_bridge(monkeypatch):
+    from hypranium import browser
+
+    monkeypatch.setattr(browser, "registered", lambda: False)
+    ok, detail = cli._browser_note()
+    assert ok and "hypranium browser install" in detail
+    monkeypatch.setattr(browser, "registered", lambda: True)
+    ok, detail = cli._browser_note()
+    assert ok and "browser status" in detail

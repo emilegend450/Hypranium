@@ -33,7 +33,8 @@ SOFTWARE.
 ## deskwright
 
 `src/hypranium/ocr.py` ports deskwright's OCR word parsing, phrase matching
-and page-segmentation choice, from
+and page-segmentation choice, and `src/hypranium/cdp.py` ports deskwright's
+`browser_devtools` CDP client, from
 [tristanmuzzu/deskwright](https://github.com/tristanmuzzu/deskwright), by
 Tristan Rafe Muzzu. Upstream carries no NOTICE file; its LICENSE (Apache
 License 2.0), whose appendix names Copyright 2026 deskwright contributors,

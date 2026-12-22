@@ -901,7 +901,7 @@ def _render_desktop(snap: dict[str, Any]) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if argv and argv[0] in ("journal", "replay", "skill"):
+    if argv and argv[0] in ("journal", "replay", "skill", "browser", "browser-host"):
         # these parse their own flags (argparse's REMAINDER would reject a
         # leading --flag before ever handing it over)
         from hypranium import cli  # looked up at call time: tests swap these in
@@ -910,6 +910,11 @@ def main(argv: list[str]) -> int:
             return cli.journal_cmd(argv[1:])
         if argv[0] == "replay":
             return cli.replay(argv[1:])
+        if argv[0] in ("browser", "browser-host"):
+            from hypranium import browser
+
+            # browser-host is what Chrome's native messaging manifest starts
+            return browser.host_main() if argv[0] == "browser-host" else browser.main(argv[1:])
         from hypranium import skill
 
         return skill.main(argv[1:])
