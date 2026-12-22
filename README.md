@@ -32,12 +32,54 @@ Apache-2.0 notices are kept on any ported deskwright file. This project is MIT.
 
 ## Status
 
-Foundation milestone: the hypruse 0.17.0 base is imported and renamed to
-hypranium (MIT - see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)), the PRD
-tool names are registered, and the live-desktop activity indicator is wired
-into the server and the Waybar module, and the nested agent-owned desktop is
-in `session.py`. OCR, browser and recording tools land in later milestones.
-The plan lives in [docs/PRD.md](docs/PRD.md).
+The hypruse 0.17.0 base is imported and renamed to hypranium (MIT - see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)) and every milestone has
+landed: M1 foundation (PRD tool names, activity indicator, Waybar module),
+M2 nested agent-owned desktop (`session.py`, `desktop_resize`,
+`session_status`), M3 semantic guards and OCR (`text_find`, `assert_state`,
+`ui_find`), M4 browser bridge and CDP (`browser_act`, `browser_eval`), M5
+recording and misc tools (`screen_record`, `frame_diff`, `file_picker`,
+`region_changed`, `window_layout`). What has not happened yet is the switch
+to a real Hyprland session, so tests run against fakes and a nested desktop;
+[docs/LIVE_TEST_CHECKLIST.md](docs/LIVE_TEST_CHECKLIST.md) lists what to
+verify afterwards and [docs/TOOL_SURFACE.md](docs/TOOL_SURFACE.md) maps the
+registered tools to the PRD's table. The plan lives in [docs/PRD.md](docs/PRD.md).
+
+## Install
+
+Needs Python 3.11+ and Hyprland with `grim` and `wtype` on PATH; OCR
+(`text_find`) also needs `tesseract-ocr`, `ui`/`marks`/`click_ui` an AT-SPI
+bus, `screen_record` `wf-recorder` and `frame_diff` ffmpeg.
+
+```sh
+uv tool install hypranium      # or: pipx install hypranium, uvx hypranium
+hypranium doctor               # exit 0: session, event socket, pointer, grim
+```
+
+Register the MCP server with a client that speaks stdio:
+
+```sh
+claude mcp add -s user hypranium -- uvx hypranium
+```
+
+`hypranium init` does the same for the clients it detects, then runs
+`doctor`. `server.json` is the registry metadata for MCP directories.
+
+## Run
+
+`hypranium` (or `hypranium serve`) is the MCP stdio server; `hypranium
+<verb>` runs one tool as a shell command (`hypranium --help` lists them).
+A nested session (the default) starts its own Hyprland desktop, so nothing
+the agent does touches your cursor, focus or workspace; `HYPRANIUM_SESSION=live`
+attaches to the desktop you are looking at instead.
+
+## Waybar
+
+`waybar/hypranium-status.sh` is the activity indicator (hidden when idle,
+`● ULTRA` while an agent works on the live desktop) and
+`waybar/hypranium-beacon.sh` a click-to-kill switch; `waybar/README.md` has
+the module config and styles. Nested sessions write no indicator - the
+human is not looking at them.
 
 ## Sessions
 

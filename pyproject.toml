@@ -38,6 +38,7 @@ packages = ["src/hypranium"]
 # describes the verbs the installed binary has
 [tool.hatch.build.targets.wheel.force-include]
 "skills/hypranium" = "hypranium/skill"
+"waybar" = "hypranium/waybar"
 
 [tool.hatch.build.targets.sdist]
 include = [

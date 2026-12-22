@@ -1,0 +1,35 @@
+# Experimental, non-blocking: a real (headless) Hyprland on a vkms DRM card.
+# The recipe comes from docs/research/headless-hyprland-ci.md: vkms + seatd +
+# AQ_DRM_DEVICES + Mesa llvmpipe, proven in public workflows but not yet run
+# for Hypranium itself. It never blocks a merge (continue-on-error) and may
+# flake while that stays true.
+name: hyprland-integration
+on: [push, pull_request]
+
+jobs:
+  hyprland:
+    continue-on-error: true
+    runs-on: ubuntu-24.04        # pin; ubuntu-latest migrates between releases
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Virtual DRM card (vkms)
+        run: |
+          sudo modprobe vkms 2>/dev/null || {
+            sudo apt-get update -qq
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe vkms
+          }
+          sudo udevadm settle --timeout=30 || true
+          card=$(for c in /sys/class/drm/card[0-9]; do
+                   case "$(readlink -f "$c")" in */vkms/*) echo /dev/dri/${c##*/};; esac
+                 done | head -1)
+          test -n "$card" || { echo '::error::no vkms card'; exit 1; }
+          echo "CARD=$card" >> "$GITHUB_ENV"
+
+      - name: Hyprland in Arch (current) with a private seat
+        run: |
+          docker run --rm --privileged -e CARD -e UID_="$(id -u)" \
+            -v "$GITHUB_WORKSPACE:/src" -w /src archlinux:base-devel \
+            bash /src/tests/ci/hyprland-ci.sh

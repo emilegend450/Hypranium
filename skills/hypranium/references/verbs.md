@@ -14,7 +14,7 @@ Bare `hypranium` (or `hypranium serve`) runs the MCP stdio server instead.
 - [Conventions](#conventions): output, `--json`, errors, exit codes, captures, stdin, shared flags, bounds
 - Observation (work in read-only mode): [desktop](#desktop), [window_layout](#window_layout), [screenshot](#screenshot), [zoom](#zoom), [region_changed](#region_changed), [frame_diff](#frame_diff), [text_find](#text_find), [ui](#ui), [ui_find](#ui_find), [marks](#marks), [binds](#binds), [wait_for](#wait_for), [assert_state](#assert_state)
 - Acting (exit 3 under HYPRANIUM_READONLY): [pointer](#pointer), [keyboard](#keyboard), [click_ui](#click_ui), [file_picker](#file_picker), [hypr](#hypr), [launch](#launch), [use_bind](#use_bind), [sequence](#sequence), [clipboard](#clipboard)
-- Owner (the human's tools, not the agent's): [doctor](#doctor), [init](#init), [stop](#stop), [journal](#journal), [replay](#replay), [skill](#skill), [a11y](#a11y), [serve and --version](#serve-and---version)
+- Owner (the human's tools, not the agent's): [doctor](#doctor), [init](#init), [stop](#stop), [journal](#journal), [replay](#replay), [skill](#skill), [a11y](#a11y), [browser](#browser), [serve and --version](#serve-and---version)
 
 ## Conventions
 
@@ -1229,6 +1229,26 @@ hypranium skill uninstall
 `~/.agents/skills/hypranium` and links it into each agent's skill directory
 (`--agent` to pick, `--copy` for filesystems without symlinks); `uninstall`
 removes those. Owner-only.
+
+## browser
+
+```
+hypranium browser install | uninstall | status
+```
+
+The optional Chrome extension bridge (the hypruse-browser extension): `install`
+writes Chrome's native-messaging manifest, `uninstall` removes it, `status`
+connects to a running browser and reports the bridge. `browser-host` is what
+Chrome starts; never run it yourself. Owner-only, like `a11y`.
+
+## MCP-only tools
+
+These MCP tools have no CLI verb: `browser_act` and `browser_eval` (drive the
+browser through the extension bridge and CDP), `screen_record` (start or stop a
+wf-recorder recording; read it back with `frame_diff`), `desktop_resize` (restart
+the nested desktop's output at a new resolution; nested sessions only) and
+`session_status` (which desktop this session is: mode, compositor, target,
+managed apps). Use them through the MCP server; the CLI covers the rest.
 
 ## serve and --version
 
