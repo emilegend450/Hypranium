@@ -70,20 +70,21 @@ def test_an_element_that_is_gone_says_so(wired):
 
 
 MODAL = {"svc": ":1.5", "path": "/dlg", "role": "dialog", "name": "Open"}
+REAL_GUARD = srv._guard_modal  # before the suite's no-live stub
 
 
 def test_a_modal_dialog_refuses_an_action_outside_it(wired, monkeypatch):
-    monkeypatch.setattr(srv.a11y, "modal_dialog", lambda bus, frame: dict(MODAL))
-    monkeypatch.setattr(srv.a11y, "is_descendant",
-                        lambda bus, node, ancestor, depth=64: node[1].startswith("/dlg"))
+    monkeypatch.setattr(srv, "_guard_modal", REAL_GUARD)
+    monkeypatch.setattr(srv.a11y, "modal_dialog",
+                        lambda bus, root, target=None, max_nodes=1000: dict(MODAL))
     with pytest.raises(srv.trust.TrustError, match="modal dialog is open in yad"):
         srv.click_ui(name="Save", window="0xw")
 
 
 def test_a_modal_dialog_lets_its_own_controls_through(wired, monkeypatch):
-    monkeypatch.setattr(srv.a11y, "modal_dialog", lambda bus, frame: dict(MODAL))
-    monkeypatch.setattr(srv.a11y, "is_descendant",
-                        lambda bus, node, ancestor, depth=64: node[1].startswith("/dlg"))
+    # the real scan answers None when the target is inside the dialog
+    monkeypatch.setattr(srv, "_guard_modal", REAL_GUARD)
+    monkeypatch.setattr(srv.a11y, "modal_dialog", lambda *a, **k: None)
     wired.setattr(srv.a11y, "find_elements", lambda *a, **k: (
         [dict(ELEMENT, path="/dlg/save")], False))
     # the identity and modal guards pass; the action itself is refused by the
@@ -93,9 +94,17 @@ def test_a_modal_dialog_lets_its_own_controls_through(wired, monkeypatch):
     assert "modal dialog" not in str(caught.value)
 
 
-def test_no_frame_no_scope(wired):
-    # a mark's stored reference has no frame to scope: nothing is refused
-    srv._guard_modal(None, None, {"address": "0xw"}, {})
+def test_an_unreadable_scope_refuses(wired, monkeypatch):
+    # M2: when the tree cannot be read, whether a modal holds the input is
+    # unknown, so the action is refused instead of run blind
+    monkeypatch.setattr(srv, "_guard_modal", REAL_GUARD)
+
+    def boom():
+        raise srv.a11y.A11yError("no bus")
+
+    monkeypatch.setattr(srv.a11y, "connect", boom)
+    with pytest.raises(srv.trust.TrustError, match="cannot check for a modal dialog"):
+        srv._guard_modal({"address": "0xw", "class": "yad"}, {})
 
 
 # --- password fields ------------------------------------------------------------
@@ -150,10 +159,11 @@ def test_a_ref_finds_its_window_by_process(wired):
     assert srv._window_of_ref(Conn(), ":1.5", "/save", ":1.5|/save")["address"] == "0xw"
 
 
-def test_the_modal_guard_resolves_a_missing_frame(wired):
+def test_the_modal_guard_resolves_a_missing_frame(wired, monkeypatch):
     # a recalled read or a mark gives the guard no frame: it resolves one
-    wired.setattr(srv.a11y, "modal_dialog", lambda bus, frame: dict(MODAL))
-    wired.setattr(srv.a11y, "is_descendant", lambda *a, **k: False)
+    monkeypatch.setattr(srv, "_guard_modal", REAL_GUARD)
+    wired.setattr(srv.a11y, "modal_dialog",
+                  lambda bus, root, target=None, max_nodes=1000: dict(MODAL))
     with pytest.raises(srv.trust.TrustError, match="modal dialog is open"):
         srv._guard_modal({"address": "0xw", "class": "yad", "at": [0, 0], "size": [10, 10]},
                          {"_svc": ":1.5", "_path": "/x"})

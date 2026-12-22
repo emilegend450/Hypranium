@@ -89,6 +89,7 @@ class FakeBus:
         self.nodes = nodes
         self.pids = pids or {}
         self.toolkits = toolkits or {}
+        self.toolkit_versions: dict[str, str] = {}  # svc -> ToolkitVersion, when it has one
 
     cache = None  # a list of AT-SPI cache items, for a toolkit that keeps one
 
@@ -163,8 +164,14 @@ class FakeBus:
     def prop(self, svc, path, iface, name):
         if name == "ToolkitName":
             return self.toolkits.get(svc, "GTK")
-        if name == "Version":  # the toolkit's
+        if name == "ToolkitVersion":  # the spec's property; older toolkits lack it
+            if svc not in self.toolkit_versions:
+                raise a11y.CallRefused("ToolkitVersion failed: UnknownProperty")
+            return self.toolkit_versions[svc]
+        if name == "Version":  # deprecated in its favour, still what older ones answer
             return "6.11.1" if self.toolkits.get(svc) == "Qt" else "4.22.4"
+        if (svc, path) not in self.nodes:  # the real bus refuses an unknown object
+            raise a11y.CallRefused(f"{name} failed: UnknownObject")
         node = self.nodes[(svc, path)]
         if name == "CharacterCount":
             return len(node.get("text", ""))
@@ -1363,11 +1370,26 @@ def test_a_bus_only_busctl_reaches_is_not_kept(monkeypatch):
 def test_a_kept_bus_reads_each_apps_toolkit_once():
     bus = a11y.Bus("unix:path=/a11y")
     reads = []
-    bus.prop = lambda svc, path, iface, name: reads.append(name) or (
-        "Qt" if name == "ToolkitName" else "6.11.1")
+
+    def prop(svc, path, iface, name):
+        reads.append(name)
+        if name == "ToolkitName":
+            return "Qt"
+        if name == "ToolkitVersion":  # an older toolkit has only Version
+            raise a11y.CallRefused("ToolkitVersion failed: UnknownProperty")
+        return "6.11.1"
+
+    bus.prop = prop
     assert a11y.toolkit(bus, ":1.5") == ("Qt", "6.11.1")
-    assert a11y.toolkit(bus, ":1.5") == ("Qt", "6.11.1")
-    assert reads == ["ToolkitName", "Version"]
+    assert a11y.toolkit(bus, ":1.5") == ("Qt", "6.11.1")  # kept, not read again
+    assert reads == ["ToolkitName", "ToolkitVersion", "Version"]
+
+
+def test_the_toolkit_version_property_is_preferred():
+    bus = a11y.Bus("unix:path=/a11y")
+    bus.prop = lambda svc, path, iface, name: {
+        "ToolkitName": "GTK", "ToolkitVersion": "4.22.4", "Version": "4.0.0"}[name]
+    assert a11y.toolkit(bus, ":1.5") == ("GTK", "4.22.4")
 
 
 def test_a_label_search_builds_its_fields_in_a_few_round_trips():
@@ -1723,6 +1745,47 @@ def test_the_scroll_bars_are_the_showing_vertical_ones_with_a_value():
 
 
 REAL_MODAL = a11y.modal_dialog  # before the suite's no-live-modal stub
+REAL_APP_ROOT = a11y.app_root
+
+
+def test_app_root_walks_the_parent_chain_to_the_application(monkeypatch):
+    monkeypatch.setattr(a11y, "app_root", REAL_APP_ROOT)
+    bus, root = _tree()
+    bus.nodes[("app", "/save")]["parent"] = ["app", "/frame"]
+    bus.nodes[("app", "/frame")]["parent"] = ["app", "/root"]
+    bus.nodes[("app", "/root")]["parent"] = ["", "/org/a11y/atspi/null"]
+    assert a11y.app_root(bus, ("app", "/save")) == root
+
+
+def test_a_modal_in_a_sibling_toplevel_blocks(monkeypatch):
+    # a message dialog is a toplevel frame of its own beside the window's,
+    # not inside it: a scan started at the window frame missed it
+    monkeypatch.setattr(a11y, "modal_dialog", REAL_MODAL)
+    bus, root = _tree()
+    dlg, ok = ("app", "/dialog"), ("app", "/ok")
+    bus.nodes[root]["children"].append(dlg)
+    bus.nodes[dlg] = {"role": 16, "name": "Replace?", "states": ALL_STATES | {16},
+                      "children": [ok]}
+    bus.nodes[ok] = {"role": 43, "name": "Replace", "extent": (0, 0, 10, 10),
+                     "states": ALL_STATES, "children": []}
+    bus.nodes[("app", "/save")]["parent"] = ["app", "/frame"]
+    bus.nodes[("app", "/frame")]["parent"] = ["app", "/root"]
+    bus.nodes[root]["parent"] = ["", "/org/a11y/atspi/null"]
+    bus.nodes[ok]["parent"] = list(dlg)
+    # a target in the window is blocked by the sibling dialog...
+    assert a11y.modal_dialog(bus, root, ("app", "/save"))["path"] == "/dialog"
+    # ... and a control inside the dialog is not blocked by it
+    assert a11y.modal_dialog(bus, root, ok) is None
+
+
+def test_a_modal_role_beyond_the_old_list_is_found(monkeypatch):
+    # M1: MODAL is the toolkit's to set on whatever widget it makes modal
+    monkeypatch.setattr(a11y, "modal_dialog", REAL_MODAL)
+    bus, root = _tree()
+    dlg = ("app", "/fc")
+    bus.nodes[root]["children"].append(dlg)
+    bus.nodes[dlg] = {"role": 19, "name": "Open", "states": {16, 25}, "children": []}
+    assert a11y.modal_dialog(bus, root)["role"] == "file chooser"
 
 
 def test_a_showing_modal_dialog_is_found(monkeypatch):

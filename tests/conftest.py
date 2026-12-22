@@ -242,6 +242,10 @@ def no_live_modal(monkeypatch):
     Same rule: finding one walks the developer's own open windows.
     """
     monkeypatch.setattr(a11y, "modal_dialog", lambda *a, **k: None)
+    monkeypatch.setattr(a11y, "app_root", lambda bus, node, depth=64: node)
+    # the guard resolves a bus and a frame when its caller gave none, which a
+    # fake bus cannot answer; a test that wants it restores the real one
+    monkeypatch.setattr(server, "_guard_modal", lambda *a, **k: None)
 
 
 @pytest.fixture(autouse=True)

@@ -2480,6 +2480,13 @@ def click_ui(
             kind = "double click" if double else f"{button} click"
             bg.refuse(f"a {kind} has no accessibility action, only a left click does")
         return _click_in_background(client, control, desc, then, allow_auth)
+    if control.get("_unsure"):
+        # the background press and the set paths refuse this too: the point
+        # may belong to another window of the app, and the click would land
+        # on a different control than the one named
+        raise trust.TrustError(_UNSURE.format(
+            addr=client["address"], cls=client.get("class", "the window"))
+            + "; nothing was clicked")
     # a click is a press, and the focus dispatch below warps the cursor into
     # the window: while a `pointer down` holds a button, the warp would drag
     # what it holds before the click itself was refused
@@ -2590,22 +2597,30 @@ def _guard_modal(
     """Refuse acting outside a modal dialog: one up in the window holds its
     input wherever the target is. `bus` and `frame` are the read that found
     the control; a press from a recalled read or a mark has none, so they
-    are resolved from the window here."""
-    if bus is None or frame is None:
-        try:
-            bus = bus or a11y.connect()
-            got = _tree_frame(client)
-        except a11y.A11yError:
-            return  # no tree to scope; the action itself reports that
-        if isinstance(got, str):
-            return
-        _bus, frame, _exact = got
-    modal = a11y.modal_dialog(bus, frame)
-    if modal is None:
-        return
+    are resolved here. The scan starts at the application root, so a dialog
+    that is its own toplevel window is seen too.
+
+    Fails closed: when the tree cannot be read, whether a modal holds the
+    input is unknown, and the action is refused."""
     svc, path = control.get("_svc"), control.get("_path")
-    if isinstance(svc, str) and isinstance(path, str) and a11y.is_descendant(
-            bus, (svc, path), (modal["svc"], modal["path"])):
+    target = (svc, path) if isinstance(svc, str) and isinstance(path, str) else None
+    try:
+        bus = bus or a11y.connect()
+        if target is not None:
+            anchor = target
+        elif frame is not None:
+            anchor = frame
+        else:
+            got = _tree_frame(client)
+            if isinstance(got, str):
+                return  # the app exposes no tree; the action itself reports that
+            _bus, frame, _exact = got
+            anchor = frame
+    except a11y.A11yError as exc:
+        raise trust.TrustError(
+            f"cannot check for a modal dialog ({exc}); nothing was done") from exc
+    modal = a11y.modal_dialog(bus, a11y.app_root(bus, anchor), target)
+    if modal is None:
         return
     raise trust.TrustError(
         f"a modal dialog is open in {client.get('class', 'the window')} ({modal['role']} "
@@ -3088,10 +3103,17 @@ def _chooser_frame(bus: a11y.Bus, client: dict[str, Any]) -> tuple[str, str]:
     return a11y.window_frame(bus, app[0], app[1], title, size)
 
 
+def _blocking_modal(bus: a11y.Bus, node: tuple[str, str]) -> dict[str, Any] | None:
+    """The showing modal that scopes `node`: one anywhere in its app that
+    `node` is not inside. A chooser's own dialog is an ancestor of it, so
+    only a NEW dialog (the replace prompt) counts."""
+    return a11y.modal_dialog(bus, a11y.app_root(bus, node), node)
+
+
 def _chooser_modal(bus: a11y.Bus, client: dict[str, Any]) -> dict[str, Any] | None:
     """The modal dialog open in the chooser now, if it can be read."""
     try:
-        return a11y.modal_dialog(bus, _chooser_frame(bus, client))
+        return _blocking_modal(bus, _chooser_frame(bus, client))
     except a11y.A11yError:
         return None
 
@@ -3125,7 +3147,7 @@ def file_picker(
     trust.guard_session_lock(True, False)
     bus = a11y.connect()
     frame = _chooser_frame(bus, client)
-    open_modal = a11y.modal_dialog(bus, frame)
+    open_modal = _blocking_modal(bus, frame)
     if open_modal is not None:
         raise ValueError(
             f"{cls} already shows a modal dialog {open_modal['name']!r}: answer it first. "

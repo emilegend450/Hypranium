@@ -37,7 +37,8 @@ def chooser(monkeypatch):
     monkeypatch.setattr(srv.a11y, "connect", lambda: object())
     monkeypatch.setattr(srv.a11y, "app_for_pid", lambda *a, **k: ("svc", "/root"))
     monkeypatch.setattr(srv.a11y, "window_frame", lambda *a, **k: ("svc", "/frame"))
-    monkeypatch.setattr(srv.a11y, "modal_dialog", lambda bus, frame: s["modal"])
+    monkeypatch.setattr(srv.a11y, "modal_dialog",
+                        lambda bus, root, target=None, max_nodes=1000: s["modal"])
     monkeypatch.setattr(srv.a11y, "editable_fields", lambda *a: (list(s["fields"]), True))
     monkeypatch.setattr(srv, "_showing_fields", lambda bus, fields: list(s["showing"]))
     # after the key every field shows: that is what ctrl+L does

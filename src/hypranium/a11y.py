@@ -1554,7 +1554,12 @@ def toolkit(bus: Bus, svc: str) -> tuple[str, str]:
         return seen[svc]
     try:
         name = bus.prop(svc, _ROOT, "org.a11y.atspi.Application", "ToolkitName")
-        version = bus.prop(svc, _ROOT, "org.a11y.atspi.Application", "Version")
+        try:
+            # the spec's property; Version is deprecated in its favour but
+            # older toolkits implement only that one
+            version = bus.prop(svc, _ROOT, "org.a11y.atspi.Application", "ToolkitVersion")
+        except CallRefused:
+            version = bus.prop(svc, _ROOT, "org.a11y.atspi.Application", "Version")
         out = (str(name), str(version))
     except CallRefused:
         return "", ""
@@ -1627,27 +1632,57 @@ def showing_fields(
             if _STATE_SHOWING in _read("states", reply)]
 
 
-# the roles a modal dialog comes in: alert, dialog, frame, window,
-# notification, info bar. Its state is read only on those, so the scan of a
-# window costs one role read per object.
-_MODAL_ROLES = frozenset({2, 16, 23, 69, 101, 102})
+# the roles a modal dialog comes in: alert, dialog, file chooser, frame,
+# window, option pane, notification, info bar. Its state is read only on
+# those, so a modal scan costs one role read per object. A modal in any other
+# role would be missed: the state is the toolkit's to set on whatever widget
+# it makes modal.
+_MODAL_ROLES = frozenset({2, 16, 19, 23, 36, 69, 101, 102})
 _MODAL_SCAN = 1000  # objects a modal scan reads: a dialog sits near the top
+_NULL_PATH = "/org/a11y/atspi/null"  # the parent of an application root
 
 
-def modal_dialog(bus: Bus, root: tuple[str, str], max_nodes: int = _MODAL_SCAN
-                  ) -> dict[str, Any] | None:
-    """The showing modal dialog open in this window, or None: {svc, path,
-    role, name}. A window with a modal up sends input to the dialog, wherever
-    the rest of its controls are, so an action outside it would land
-    somewhere else than it names."""
+def app_root(bus: Bus, node: tuple[str, str], depth: int = 64) -> tuple[str, str]:
+    """The application root above this object, by the Parent chain (the root's
+    own parent is the null reference). `node` itself when the chain cannot be
+    read."""
+    cur = node
+    for _ in range(depth):
+        try:
+            parent = bus.prop(cur[0], cur[1], _ACCESSIBLE, "Parent")
+            nxt = (str(parent[0]), str(parent[1]))
+        except (CallRefused, ValueError, TypeError, IndexError):
+            return cur
+        if not nxt[0] or nxt[1] == _NULL_PATH:
+            return cur
+        cur = nxt
+    return cur
+
+
+def modal_dialog(
+    bus: Bus, root: tuple[str, str], target: tuple[str, str] | None = None,
+    max_nodes: int = _MODAL_SCAN,
+) -> dict[str, Any] | None:
+    """The showing modal dialog under `root` that `target` is NOT inside, or
+    None: {svc, path, role, name}.
+
+    A window with a modal up sends input to the dialog, wherever the rest of
+    its controls are, so an action outside it would land somewhere else than
+    it names. `target` is the object about to be acted on (None: any modal
+    counts). A modal that contains the target is not blocking - the target is
+    in the dialog, including the dialog the target itself belongs to - while
+    one beside it (a message dialog as its own toplevel frame) is."""
     walk = _Walk(bus, root, max_nodes, fields=("role",), state_roles=_MODAL_ROLES)
     for node in walk:
         if walk.role(node) not in _MODAL_ROLES:
             continue
         states = walk.states(node)
-        if _STATE_MODAL in states and _STATE_SHOWING in states:
-            return {"svc": node[0], "path": node[1], "role": role_label(walk.role(node))
-                    or "dialog", "name": walk.name(node)}
+        if _STATE_MODAL not in states or _STATE_SHOWING not in states:
+            continue
+        if target is not None and is_descendant(bus, target, node):
+            continue  # inside this one: an inner modal may still block it
+        return {"svc": node[0], "path": node[1], "role": role_label(walk.role(node))
+                or "dialog", "name": walk.name(node)}
     return None
 
 

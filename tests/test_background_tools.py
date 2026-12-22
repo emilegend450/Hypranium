@@ -187,6 +187,16 @@ def test_background_false_forces_the_old_path(wired_bg):
     assert wired_bg["clicks"] and not wired_bg["actions"]
 
 
+def test_the_foreground_click_refuses_an_unproven_frame(wired_bg):
+    # the point worked out from an unproven frame may be another window's of
+    # the same app: the background press and the set paths refuse it, and so
+    # does the foreground click
+    wired_bg["frame_sure"] = False
+    with pytest.raises(srv.trust.TrustError, match="cannot tell which window"):
+        srv.click_ui(name="Save", window="0xa", background=False)
+    assert wired_bg["clicks"] == [] and wired_bg["actions"] == []
+
+
 @pytest.mark.parametrize("dry", [False, True])
 @pytest.mark.parametrize(("active", "background"), [("0xa", None), ("0xhuman", False)])
 def test_a_click_on_the_humans_screen_is_refused_while_a_down_holds_a_button(
