@@ -1,5 +1,10 @@
 # Architecture
 
+> **Upstream history, not this tree.** This is hypruse's architecture
+> document, kept from the base project. Its paths (`src/hypruse/`), module
+> names and `HYPRUSE_*` variables describe hypruse 0.17.0, not Hypranium -
+> see README.md, docs/PRD.md and docs/TOOL_SURFACE.md for the current tree.
+
 Ten-minute orientation for contributors.
 
 ## Module map

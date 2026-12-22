@@ -90,12 +90,16 @@ MCP tool `desktop_resize` (no CLI verb):
 
 ```sh
 HYPRANIUM_SESSION=nested uv run python -c "
-from hypranium import server
-print(server.desktop_resize(1280, 720))"
+from hypranium import server, session
+session.ensure_session_env()   # starts the nested desktop in this process
+try:
+    print(server.desktop_resize(1280, 720))
+except RuntimeError as exc:
+    raise SystemExit(f'refused: {exc}')"
 ```
 
 Expected: the nested output restarts at 1280x720 and the new resolution is
-reported after verification. Refused (a normal error, not a traceback) in
+reported after verification. Refused (`refused: ...`, no traceback) in
 live mode or while a window is open in the nested desktop. [nested]
 
 ## 4. OCR

@@ -52,19 +52,29 @@ Needs Python 3.11+ and Hyprland with `grim` and `wtype` on PATH; OCR
 (`text_find`) also needs `tesseract-ocr`, `ui`/`marks`/`click_ui` an AT-SPI
 bus, `screen_record` `wf-recorder` and `frame_diff` ffmpeg.
 
+Not on PyPI yet, so install from a checkout for now:
+
 ```sh
-uv tool install hypranium      # or: pipx install hypranium, uvx hypranium
+git clone https://github.com/emilegend450/Hypranium && cd Hypranium
+uv tool install .              # puts the hypranium command on PATH
 hypranium doctor               # exit 0: session, event socket, pointer, grim
 ```
+
+Once it is released, `uv tool install hypranium` (or `pipx install
+hypranium`, `uvx hypranium`) works the same way.
 
 Register the MCP server with a client that speaks stdio:
 
 ```sh
-claude mcp add -s user hypranium -- uvx hypranium
+claude mcp add -s user hypranium -- hypranium   # or `-- uvx hypranium` once published
 ```
 
 `hypranium init` does the same for the clients it detects, then runs
-`doctor`. `server.json` is the registry metadata for MCP directories.
+`doctor`. `server.json` is the registry metadata for MCP directories; it is
+not published yet - the registry entry waits for the first PyPI release and
+reads the ownership token below from this README.
+
+<!-- mcp-name: io.github.emilegend450/hypranium -->
 
 ## Run
 

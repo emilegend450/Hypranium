@@ -1,5 +1,9 @@
 # Changelog
 
+> **Upstream history, not this tree.** This is hypruse's changelog up to
+> 0.17.0, kept from the base project. Entries below the fork point describe
+> hypruse, not Hypranium; see docs/BUILD_LEDGER.md for Hypranium's own build.
+
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
@@ -844,7 +848,7 @@ All notable changes to this project are documented here. The format follows
 - A Nix flake for x86_64-linux and aarch64-linux: `nix run
   github:IlyasKhallouki/hypruse`, a package built against nixpkgs' own mcp,
   an overlay and a Home Manager module that adds hypruse to
-  `programs.mcp.servers`. See [Nix](README.md#nix).
+  `programs.mcp.servers`. See [Nix](https://github.com/IlyasKhallouki/hypruse/blob/main/README.md#nix).
 - A computer-use provider for Hermes Agent in `integrations/hermes/`. With
   `computer_use.backend: hypruse`, Hermes' `computer_use` tool captures
   windows as numbered accessibility controls, presses them and types into

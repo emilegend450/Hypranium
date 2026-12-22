@@ -43,7 +43,7 @@ packages = ["src/hypranium"]
 [tool.hatch.build.targets.sdist]
 include = [
     "/src/hypranium", "/skills/hypranium", "/tests", "/server.json",
-    "/README.md", "/LICENSE", "/THIRD_PARTY_NOTICES.md",
+    "/README.md", "/LICENSE", "/THIRD_PARTY_NOTICES.md", "/.claude-plugin",
     # the tests read these, and downstream packages run the tests from the sdist (#14)
     "/uv.lock", "/waybar/hypranium-status.sh", "/waybar/hypranium-beacon.sh",
 ]
