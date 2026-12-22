@@ -594,7 +594,9 @@ UI_PAGE = 60
 _BROWSER_CLASSES = ("chrom", "brave", "vivaldi", "edge", "opera", "thorium", "cromite",
                     "helium", "firefox", "librewolf", "floorp", "waterfox", "zen",
                     "mullvad", "torbrowser", "tor browser", "icecat")
-_CHROME_NOTE = "the browser's tabs, toolbar and address bar are left out: ui(name=...) finds them"
+def _chrome_note() -> str:
+    return (f"the browser's tabs, toolbar and address bar are left out: "
+            f"{_name('ui')}(name=...) finds them")
 
 
 def _browser(cls: str) -> bool:
@@ -603,8 +605,9 @@ def _browser(cls: str) -> bool:
 
 # a page Chromium has loaded but not yet put in its tree (a11y._placeholder),
 # still so after one capture of a hidden window (_wake_hidden)
-_UNDELIVERED = ("the page has not reached the accessibility tree yet: "
-                f"{_name('wait_for')}(event='ui') waits for a control on it")
+def _undelivered() -> str:
+    return ("the page has not reached the accessibility tree yet: "
+            f"{_name('wait_for')}(event='ui') waits for a control on it")
 
 
 def _missed(report: dict[str, Any]) -> str:
@@ -612,11 +615,11 @@ def _missed(report: dict[str, Any]) -> str:
     tree, the nearest names."""
     tail = ""
     if report.get("placeholder"):
-        tail += f"; {_UNDELIVERED}"
+        tail += f"; {_undelivered()}"
     elif report.get("busy"):
         tail += "; the page is still loading"
     if report.get("chrome"):
-        tail += f"; {_CHROME_NOTE}"
+        tail += f"; {_chrome_note()}"
     near = _nearest_line(report.get("near") or [])
     if near:
         # on a line of its own: click_ui sends it as a second block, since a
@@ -924,9 +927,9 @@ def _ui_read(
     if truncated and not handles:
         out.append({"note": cut})
     if report.get("chrome"):
-        out.append({"note": _CHROME_NOTE})
+        out.append({"note": _chrome_note()})
     if report.get("placeholder") and not handles:
-        out.append({"note": _UNDELIVERED})
+        out.append({"note": _undelivered()})
     if more and not handles:
         out.append({"note": f"showing elements {offset} to {offset + len(page) - 1}"
                             f"{left_out}; more follow, {nxt}"})
@@ -974,18 +977,22 @@ _gtk4_noted: set[str] = set()
 # relative to its parent's content box, so every padded ancestor's CSS
 # border and padding is dropped (gtkatspiutils.c with gtkwidget.c, 4.24):
 # a check box in a padded box reads 19 px left and 15 px up of its box
-_GTK4_NOTE = ("GTK 4 reports positions up to about 25 px up and left of where its controls "
-              f"are drawn: press them with {_name('click_ui')}, not the pointer at these points")
-_GTK4_MARKS_NOTE = ("GTK 4 reports positions up to about 25 px up and left of where its "
-                    "controls are drawn, so a number can sit beside its control: pick by the "
-                    f"legend and press with {_name('click_ui')}(mark=N), not the pointer")
+def _gtk4_positions_note() -> str:
+    return ("GTK 4 reports positions up to about 25 px up and left of where its controls "
+            f"are drawn: press them with {_name('click_ui')}, not the pointer at these points")
+
+
+def _gtk4_marks_note() -> str:
+    return ("GTK 4 reports positions up to about 25 px up and left of where its "
+            "controls are drawn, so a number can sit beside its control: pick by the "
+            f"legend and press with {_name('click_ui')}(mark=N), not the pointer")
 
 
 def _gtk4_note(address: str) -> str:
     """The GTK 4 positions note, the first time a window is read; else ""."""
     if address in _gtk4_windows and address not in _gtk4_noted:
         _gtk4_noted.add(address)
-        return _GTK4_NOTE
+        return _gtk4_positions_note()
     return ""
 
 
@@ -1149,7 +1156,7 @@ def marks(window: str = "", name: str = "") -> list[Any] | str:
     )
     tail: dict[str, Any] = {"legend": legend, "hint": hint}
     if _gtk4_note(addr) and not READONLY:
-        tail["note"] = _GTK4_MARKS_NOTE
+        tail["note"] = _gtk4_marks_note()
     marked = _draw_marks(data, meta["format"], points)
     if marked is None:
         return [
@@ -1366,10 +1373,9 @@ def _check_targets(sh: shots.Shot, points: list[tuple[float, float]]) -> None:
             "may have moved"))
 
 
-_POINTER_INSTEAD = (
-    f"to press a named control in another window, use {_name('click_ui')} with window= (it "
-    "works there through the accessibility tree, without the pointer)"
-)
+def _pointer_instead() -> str:
+    return (f"to press a named control in another window, use {_name('click_ui')} with "
+            "window= (it works there through the accessibility tree, without the pointer)")
 
 
 def _scroll_target(window: str, sh: shots.Shot | None, background: bool | None
@@ -1501,11 +1507,11 @@ def _pointer_policy(
                     f"({px:.0f}, {py:.0f}) is on {other.get('class') or '?'} "
                     f"({other.get('address')}), not the window the human is in, and the "
                     "pointer would move their cursor and take their focus",
-                    _POINTER_INSTEAD,
+                    _pointer_instead(),
                 )
         return
     if bg.decide(True, background):
-        bg.refuse("the pointer moves the human's real cursor", _POINTER_INSTEAD)
+        bg.refuse("the pointer moves the human's real cursor", _pointer_instead())
 
 
 # --- the kept event feed --------------------------------------------------------
@@ -3190,15 +3196,14 @@ _HYPR_NEEDS_TARGET = frozenset({
 _HYPR_ACTIVE_DEFAULT = frozenset({"fullscreen", "maximize", "toggle_floating", "toggle_pin"})
 _HYPR_NO_WINDOW = frozenset({"workspace", "toggle_special"})
 
-# why each _HYPR_NO_WINDOW action refuses a target, and what to pass instead
-_HYPR_NO_TARGET = {
-    "workspace": "workspace takes no target: it switches to workspace='{workspace}'. To go "
-                 f"to a window, use {_hypr_name('focus_window')}(action='focus_window', "
-                 "target=...)",
-    "toggle_special": "toggle_special takes no target: it shows or hides the scratchpad "
-                      "named by workspace='{workspace}' on the focused monitor; leave "
-                      "target out",
-}
+def _hypr_no_target(action: str, workspace: str) -> str:
+    """Why a _HYPR_NO_WINDOW action refuses a target, and what to pass instead."""
+    if action == "workspace":
+        return (f"workspace takes no target: it switches to workspace='{workspace}'. To go "
+                f"to a window, use {_hypr_name('focus_window')}(action='focus_window', "
+                "target=...)")
+    return ("toggle_special takes no target: it shows or hides the scratchpad "
+            f"named by workspace='{workspace}' on the focused monitor; leave target out")
 
 
 def _hypr_target_problem(action: str, target: Any, workspace: str) -> str | None:
@@ -3207,7 +3212,7 @@ def _hypr_target_problem(action: str, target: Any, workspace: str) -> str | None
     left the agent believing it had acted on that window when Hyprland acted
     on none. `workspace` is the stripped argument."""
     if target and action in _HYPR_NO_WINDOW:
-        return _HYPR_NO_TARGET[action].format(workspace=workspace or "<name>")
+        return _hypr_no_target(action, workspace or "<name>")
     return None
 
 
@@ -4130,11 +4135,13 @@ def use_bind(combo: str, then: Then = "none") -> list[Any] | str:
         described = f" It is described as {bind['description']!r}." if bind.get(
             "description"
         ) else ""
+        direct = ("`hypr`" if _plain_blocks
+                  else f"`{_hypr_name('focus_window')}`/`{_hypr_name('workspace')}`")
         raise ValueError(
             f"{bind['combo']} is bound in a Lua Hyprland config, and Hyprland exposes "
             "no supported way to run a Lua bind over IPC. No tool can run it and "
             f"retrying will not help.{described} Do the action directly instead: "
-            "`window_act`/`workspace_act` for window and workspace ops, `app_launch` for apps."
+            f"{direct} for window and workspace ops, {_name('launch')} for apps."
         )
     action, arg = bind["action"], bind.get("arg", "")
     hyprctl.refuse_argument(arg)  # a rehearsal must refuse what the real call would

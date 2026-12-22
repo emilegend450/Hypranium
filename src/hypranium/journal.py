@@ -617,7 +617,13 @@ def read(source: Path) -> Iterator[dict[str, Any]]:
 # out by `replayable`: replay refuses the whole run instead, because
 # silently dropping an action and then reporting success would be the
 # worst of the three outcomes.
-REPLAYABLE = ("pointer", "keyboard", "click_ui", "hypr", "launch", "use_bind", "clipboard")
+# Both the CLI verbs and the MCP tool names (server._TOOL_NAMES): a record
+# names the function that ran, and the same action arrives under either.
+REPLAYABLE = (
+    "pointer", "keyboard", "click_ui", "hypr", "launch", "use_bind", "clipboard",
+    "pointer_act", "key_act", "ui_act", "window_act", "workspace_act", "app_launch",
+    "clipboard_io",
+)
 
 # Recorded, but never re-issued: `sequence`'s steps are recorded
 # individually (each with `parent` set), so replaying the wrapper as well
