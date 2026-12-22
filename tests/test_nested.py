@@ -148,6 +148,7 @@ def test_start_builds_a_private_session(tmp_path, monkeypatch, spawned):
         assert argv == ["Hyprland", "--config", str(runtime / "config" / "hypr" / "hyprland.conf")]
         assert kwargs["env"]["XDG_RUNTIME_DIR"] == str(runtime)
         assert kwargs["env"]["XDG_CONFIG_HOME"] == str(host_config)
+        assert kwargs["env"]["XDG_CACHE_HOME"] == str(runtime / "cache")  # not the owner's
         assert kwargs["env"]["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={runtime / 'bus'}"
         assert "WAYLAND_DISPLAY" not in kwargs["env"]
         assert "DISPLAY" not in kwargs["env"]
@@ -683,3 +684,45 @@ def test_session_status_tool_is_the_session_view(monkeypatch):
 
     monkeypatch.setattr(session, "status", lambda: {"mode": "nested"})
     assert srv.session_status() == {"mode": "nested"}
+
+
+# --- a failed resize must never re-point the process at the host ---------------
+
+
+def test_a_failed_resize_keeps_the_session_pinned_to_the_nested_desktop(
+    tmp_path, monkeypatch, spawned
+):
+    desktop, host = started(tmp_path, monkeypatch)
+    monkeypatch.setattr(session, "_nested", desktop)
+    nested_runtime = str(desktop.runtime_dir)
+    monkeypatch.setattr(session, "_nested_clients", lambda: [])
+    from hypranium import hyprctl
+
+    # the restarted output came back at the old size: resize fails after the
+    # compositor was stopped
+    monkeypatch.setattr(hyprctl, "query", lambda what: [{"width": 1280, "height": 720}])
+    with pytest.raises(session.NestedError, match="1280x720"):
+        desktop.resize(800, 600)
+    # the desktop is gone, but the environment must still name it: the next
+    # tool may never resolve to the human's desktop
+    assert desktop.runtime_dir is None
+    assert desktop.broken and session.broken()
+    assert os.environ["XDG_RUNTIME_DIR"] == nested_runtime
+    assert os.environ["WAYLAND_DISPLAY"] == "wayland-1"
+    assert hyprctl._socket_path() is None  # no socket: every request fails closed
+    # and what must stay reachable from the host still is
+    assert session.host_runtime_dir() == host
+    desktop.stop()  # the real shutdown restores the host environment
+
+
+def test_a_failed_removal_is_not_reported_as_removed(tmp_path, monkeypatch):
+    runtime = tmp_path / f"{session.NESTED_PREFIX}fail"
+    runtime.mkdir()
+    monkeypatch.setattr(session, "_bound_pids", lambda runtime, **kwargs: [])
+
+    def refuse(path):
+        raise OSError("busy")
+
+    monkeypatch.setattr(session.shutil, "rmtree", refuse)
+    assert session._cleanup_runtime(runtime) is False
+    assert runtime.exists()

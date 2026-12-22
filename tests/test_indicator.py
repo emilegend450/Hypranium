@@ -77,6 +77,19 @@ def test_an_unstarted_indicator_writes_nothing(live_serving, monkeypatch):
     assert not state_file(live_serving).exists()
 
 
+def test_the_state_file_lives_in_the_host_runtime_dir(live_serving, monkeypatch):
+    # the bar runs in the host session: the path must not follow a nested swap
+    from types import SimpleNamespace
+
+    from hypranium import session
+
+    host = live_serving.parent / "host"
+    host.mkdir()
+    monkeypatch.setattr(
+        session, "_nested", SimpleNamespace(_saved_env={"XDG_RUNTIME_DIR": str(host)}))
+    assert indicator.state_path() == host / "hypranium" / "state.json"
+
+
 # --- the Waybar module ---------------------------------------------------------
 
 needs_shell = pytest.mark.skipif(

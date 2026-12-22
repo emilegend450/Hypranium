@@ -316,8 +316,11 @@ def _image(*, data: str, mimeType: str) -> Any:
 
 
 def _runtime_dir() -> Path:
-    base = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
-    d = Path(base) / "hypranium"
+    # Captures are transport, not session-private state: in a nested session
+    # they go to the HOST runtime dir, because the nested one is deleted at
+    # teardown and a CLI verb prints the path for the user to read afterwards
+    # (session.host_runtime_dir, PRD section 6).
+    d = session.host_runtime_dir() / "hypranium"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -6331,6 +6334,13 @@ def _one_at_a_time(
     @functools.wraps(fn)  # the SDK reads the signature and docstring through this
     def call(*args: Any, **kwargs: Any) -> Any:
         with _TOOL_LOCK:
+            if session.broken():
+                # the nested desktop was torn down under us (a failed resize):
+                # refuse everything rather than fall through to the host desktop
+                raise tool_error(
+                    "the nested desktop was torn down after a failed resize; "
+                    "restart hypranium to get a new one"
+                )
             _lock_state.yields = yields
             # a shot's reference pixels are captured after its reply went
             # out; no input may land before they are (shots.keep_reference)

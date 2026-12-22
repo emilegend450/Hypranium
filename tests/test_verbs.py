@@ -814,6 +814,18 @@ def test_acting_verbs_take_the_cross_process_lock(stub, monkeypatch, tmp_path):
     assert (tmp_path / "hypranium" / "cli.lock").exists()
 
 
+def test_the_act_lock_stays_reachable_from_the_host(monkeypatch, tmp_path):
+    # `hypranium stop` runs on the host and reads this lock to reach a verb,
+    # even while the verb's desktop is nested
+    from types import SimpleNamespace
+
+    host = tmp_path / "host"
+    host.mkdir()
+    monkeypatch.setattr(
+        session, "_nested", SimpleNamespace(_saved_env={"XDG_RUNTIME_DIR": str(host)}))
+    assert verbs.lock_path() == host / "hypranium" / "cli.lock"
+
+
 def test_stale_or_foreign_marks_are_refused_not_clicked(monkeypatch):
     import time
 

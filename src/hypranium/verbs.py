@@ -535,7 +535,11 @@ def _fail(kind: str, message: str, code: int) -> int:
 
 
 def lock_path() -> Path:
-    base = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "hypranium"
+    from hypranium import session  # local: session is a heavy import for light verbs
+
+    # The HOST runtime dir: `hypranium stop` runs on the host and reads this
+    # lock to reach a verb, even while that verb's desktop is nested.
+    base = session.host_runtime_dir() / "hypranium"
     base.mkdir(parents=True, exist_ok=True)
     return base / "cli.lock"
 

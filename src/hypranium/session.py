@@ -219,6 +219,9 @@ class NestedSession:
         self._saved_env: dict[str, str | None] = {}
         self._host_wayland = host_wayland_socket()
         self._log_path: Path | None = None
+        # set when the desktop was torn down under a still-serving process
+        # (a failed resize): every tool must refuse from then on
+        self.broken = False
 
     @property
     def running(self) -> bool:
@@ -328,6 +331,10 @@ class NestedSession:
         the owner's, so apps keep their real settings."""
         e = os.environ.copy()
         e["XDG_RUNTIME_DIR"] = str(self._require_runtime())
+        # Hyprland writes its crash reports to $XDG_CACHE_HOME/hyprland: a
+        # nested compositor's crashes are not the owner's, so keep them out of
+        # the shared HOME cache (they go with the runtime dir at teardown)
+        e["XDG_CACHE_HOME"] = str(self._require_runtime() / "cache")
         e.pop("AT_SPI_BUS_ADDRESS", None)  # resolved from the private bus instead
         e.pop("NO_AT_BRIDGE", None)
         for name in ("HYPRLAND_INSTANCE_SIGNATURE", "WAYLAND_DISPLAY", "DISPLAY"):
@@ -441,7 +448,12 @@ class NestedSession:
             os.environ["WAYLAND_DISPLAY"] = self.wayland_display
             self._verify_output(width, height)
         except BaseException:
-            self.stop()  # no windows were open, so nothing is lost by dropping it
+            # The server keeps serving after this raises: restoring the host
+            # environment here would point the next tool at the human's
+            # desktop. Tear the desktop down, keep the process pinned to the
+            # dead nested session (fail closed), and refuse everything.
+            self.broken = True
+            self.stop(keep_env=True)
             raise
         return f"the nested desktop is now {width}x{height}"
 
@@ -484,10 +496,15 @@ class NestedSession:
         tail = [ln.strip() for ln in text.splitlines() if ln.strip()][-lines:]
         return f": {' | '.join(tail)}" if tail else ""
 
-    def stop(self) -> None:
+    def stop(self, keep_env: bool = False) -> None:
         """Tear it down: the compositor and the bus (their whole process
         groups), helpers still bound to the runtime dir, the runtime dir
-        itself, and this process's host environment back."""
+        itself, and this process's host environment back.
+
+        `keep_env` leaves the environment pointed at the dead nested session
+        instead of restoring the host's: a desktop torn down under a process
+        that keeps serving (a failed resize, which marks itself broken) must
+        never hand the next tool the human's desktop."""
         _terminate_group(self.compositor_proc)
         self.compositor_proc = None
         _terminate_group(self.dbus_proc)
@@ -496,13 +513,15 @@ class NestedSession:
         if self.runtime_dir is not None:
             if not _cleanup_runtime(self.runtime_dir):
                 print(
-                    f"hypranium: warning: left {self.runtime_dir} in place: its document "
-                    "portal mount could not be unmounted",
+                    f"hypranium: warning: left {self.runtime_dir} in place: it could not "
+                    "be removed safely (a document portal mount or a file it could not "
+                    "delete)",
                     file=sys.stderr,
                 )
             self.runtime_dir = None
         self.dbus_address = self.instance = self.wayland_display = ""
-        self._leave_env()
+        if not keep_env:
+            self._leave_env()
         from hypranium import hyprctl  # local: session is imported by light paths
 
         hyprctl.forget_provider()  # the cached dialect belonged to the dead instance
@@ -539,6 +558,13 @@ def ensure_nested() -> NestedSession:
 def nested() -> NestedSession | None:
     """The nested desktop this process started, if any."""
     return _nested
+
+
+def broken() -> bool:
+    """Whether this process's nested desktop was torn down mid-serve (a
+    failed resize): every tool refuses from then on, so nothing can fall
+    through to the host's desktop."""
+    return _nested is not None and getattr(_nested, "broken", False)
 
 
 def stop_nested() -> None:
@@ -668,12 +694,17 @@ def _cleanup_runtime(runtime: Path) -> bool:
     """Remove a nested runtime dir safely: unmount any document portal mount
     (deleting through it could touch the owner's real documents), terminate
     helpers still bound to it, then delete it. False, and nothing deleted,
-    when the mount could not be unmounted: a stale dir is the lesser evil."""
+    when the mount could not be unmounted: a stale dir is the lesser evil.
+    False too when the deletion itself failed, so no caller reports a dir
+    removed that is still there."""
     unmounted = _unmount_doc_portal(runtime)
     _terminate_bound(runtime)
     if not (unmounted or _unmount_doc_portal(runtime)):
         return False
-    shutil.rmtree(runtime, ignore_errors=True)
+    try:
+        shutil.rmtree(runtime)
+    except OSError:
+        return False
     return True
 
 

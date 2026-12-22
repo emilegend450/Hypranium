@@ -40,6 +40,24 @@ def test_file_mode_still_saves_the_capture_and_returns_its_path(runtime, monkeyp
     assert path.parent == runtime and path.read_bytes() == b"\xff\xd8jpeg"
 
 
+def test_a_nested_capture_goes_where_it_outlives_the_session(runtime, monkeypatch):
+    # the nested runtime dir is removed at teardown, and a CLI verb prints the
+    # path for the user to read afterwards: captures must land in the host's
+    from types import SimpleNamespace
+
+    from hypranium import session
+
+    host = runtime.parent / "host"
+    host.mkdir()
+    monkeypatch.setenv("HYPRANIUM_SCREENSHOT_MODE", "file")
+    monkeypatch.setattr(
+        session, "_nested", SimpleNamespace(_saved_env={"XDG_RUNTIME_DIR": str(host)}))
+    out = srv._package(b"\xff\xd8jpeg", dict(META))
+    path = Path(json.loads(out[1].text)["path"])
+    assert path.parent == host / "hypranium"
+    assert path.read_bytes() == b"\xff\xd8jpeg"
+
+
 @pytest.mark.parametrize(
     "value,inline",
     [("", True), ("image", True), ("IMAGE", True), ("file", False), (" File ", False),

@@ -48,7 +48,9 @@ def enable() -> None:
 
 
 def state_path() -> Path:
-    return Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "hypranium" / "state.json"
+    # the bar runs in the host session, so the file must stay in the HOST
+    # runtime dir even if a nested desktop has swapped this process's
+    return session.host_runtime_dir() / "hypranium" / "state.json"
 
 
 def update(state: str, tool: str = "") -> None:

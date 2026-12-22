@@ -112,3 +112,17 @@ def test_a_broken_stderr_does_not_cost_the_reason(monkeypatch):
 
 def test_a_successful_call_is_untouched():
     assert server._one_at_a_time(lambda x=1: x + 1)(x=2) == 3
+
+
+def test_a_torn_down_nested_desktop_refuses_every_tool(monkeypatch):
+    from types import SimpleNamespace
+
+    from hypranium import session
+
+    monkeypatch.setattr(session, "_nested", SimpleNamespace(broken=True))
+    ran = []
+
+    with pytest.raises(_tool_error()) as caught:
+        server._one_at_a_time(lambda: ran.append(True))()
+    assert ran == []
+    assert "nested desktop" in str(caught.value)
