@@ -23,6 +23,8 @@ import struct
 import tempfile
 import time
 
+from hypranium import env
+
 DISPLAY_ID = 1
 # wl_display requests
 REQ_SYNC, REQ_GET_REGISTRY = 0, 1
@@ -41,10 +43,11 @@ SEAT_GET_KEYBOARD = 1  # wl_seat request
 KB_EV_KEYMAP      = 0  # wl_keyboard event: format, fd, size
 KB_RELEASE        = 0  # wl_keyboard request, since wl_seat version 3
 
-# Multi-seat: when HYPRANIUM_SEAT names a seat, the virtual pointer is created ON
-# that seat instead of the compositor default. Requires a compositor that
-# advertises more than one wl_seat; on stock Hyprland this finds nothing and we
-# fall back to the default seat, so the variable is safe to leave set.
+# Multi-seat: when HYPRANIUM_SEAT (or the old HYPRUSE_SEAT) names a seat, the
+# virtual pointer is created ON that seat instead of the compositor default.
+# Requires a compositor that advertises more than one wl_seat; on stock
+# Hyprland this finds nothing and we fall back to the default seat, so the
+# variable is safe to leave set.
 SEAT_ENV          = "HYPRANIUM_SEAT"
 
 BUTTONS = {
@@ -162,6 +165,11 @@ def nudge_messages(direction: int = 1) -> list[tuple[int, bytes]]:
 # --- live connection ---------------------------------------------------------
 
 
+def _wanted_seat() -> str:
+    """The seat named by HYPRANIUM_SEAT, or the old HYPRUSE_SEAT (env.get)."""
+    return env.get("SEAT").strip()
+
+
 class VirtualPointer:
     """One compositor connection owning one virtual pointer device.
 
@@ -222,7 +230,7 @@ class VirtualPointer:
         only ever one seat. Naming one routes this pointer to it, which is how an
         agent gets its own cursor instead of sharing the human's.
         """
-        wanted = os.environ.get(SEAT_ENV, "").strip()
+        wanted = _wanted_seat()
         if not wanted:
             return 0
 
@@ -330,7 +338,8 @@ class VirtualPointer:
         if self._pos is not None:
             self._pos = (self._pos[0] + dx, self._pos[1] + dy)
 
-    def move_to(self, x: float, y: float) -> None:
+    def move_to(self, x: float, y: float, origin: tuple[float, float] = (0.0, 0.0),
+                limits: tuple[int, int, int, int] | None = None) -> None:
         """Absolute positioning, built out of relative motion.
 
         The compositor's cursor dispatcher cannot be used on a second seat: it moves the
@@ -338,13 +347,19 @@ class VirtualPointer:
         therefore per seat.
 
         Absolute needs a known origin. The compositor clamps to the output, so a
-        large negative sweep parks the cursor at (0, 0) exactly once; after that the
-        position is tracked, since nothing else moves this cursor.
+        large negative sweep parks the cursor at the layout's top-left corner exactly
+        once; after that the position is tracked, since nothing else moves this
+        cursor. `origin` is that corner (the monitors' minimum x, y) and `limits`
+        their bounding rect: the compositor clamps a point outside it, so it is
+        clamped here too, or the tracked position would drift from the real one.
         """
+        if limits is not None:
+            lx, ly, lw, lh = limits
+            x, y = min(max(x, lx), lx + lw - 1), min(max(y, ly), ly + lh - 1)
         if self._pos is None:
             for _ in range(10):
                 self.move(-4000, -4000)
-            self._pos = (0.0, 0.0)
+            self._pos = origin
         self.move(x - self._pos[0], y - self._pos[1])
         self._pos = (float(x), float(y))
 
@@ -434,7 +449,15 @@ class VirtualPointer:
         return oid
 
     def _upload_keymap(self, kb: int, keymap: bytes) -> None:
-        """The protocol requires a keymap before any key event, passed as an fd."""
+        """The protocol requires a keymap before any key event, passed as an fd.
+
+        The fd holds a NUL-terminated XKB string, and the size counts the
+        NUL: the compositor mmaps exactly `size` bytes and parses them as a
+        C string (Hyprland src/protocols/VirtualKeyboard.cpp), and wtype and
+        every other client send strlen + 1. A generated keymap here ends at
+        its last token, so the terminator is added rather than assumed.
+        """
+        keymap = keymap if keymap.endswith(b"\0") else keymap + b"\0"
         with tempfile.TemporaryFile() as tf:
             tf.write(keymap)
             tf.flush()
@@ -703,6 +726,10 @@ class VirtualKeyboard(VirtualPointer):
             for state in (PRESSED, RELEASED):
                 self._send(kb, VK_KEY, struct.pack("<III", _now_ms(), code, state))
             self._roundtrip()
+        # release it like mod_keys and restore_locks do: a kept keyboard stays
+        # the seat's, with this text's keymap (see mod_keys)
+        self._send(kb, VK_DESTROY)
+        self._roundtrip()
 
     def seat_keymap(self) -> bytes:
         """The keymap the seat hands every app, byte for byte: what a new
@@ -775,4 +802,5 @@ class VirtualKeyboard(VirtualPointer):
             self._send(kb, VK_KEY, struct.pack("<III", _now_ms(), codes[label], PRESSED))
         for label in reversed(order):
             self._send(kb, VK_KEY, struct.pack("<III", _now_ms(), codes[label], RELEASED))
+        self._send(kb, VK_DESTROY)  # see type_text
         self._roundtrip()

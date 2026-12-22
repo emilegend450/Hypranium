@@ -132,3 +132,94 @@ def test_scroll_messages_both_axes_one_frame():
     _, axis_h, _, discrete_h = struct.unpack("<IIii", msgs[2][1])
     assert (axis_h, discrete_h) == (wire.AXIS_HORIZONTAL, -2)
     assert wire.BUTTONS["middle"] == 0x112
+
+
+class _RecordingPointer(wire.VirtualPointer):
+    """A VirtualPointer with no compositor: what it sends is kept."""
+
+    def __init__(self):
+        self.sent: list[tuple[int, int, bytes]] = []
+        self._pos = None
+
+    def _send(self, obj, opcode, body=b""):
+        self.sent.append((obj, opcode, body))
+
+    def _roundtrip(self, collect_globals=False):
+        return []
+
+
+def test_uploaded_keymap_carries_its_nul_terminator():
+    """The compositor mmaps exactly `size` bytes and parses them as a C
+    string (Hyprland src/protocols/VirtualKeyboard.cpp); wtype and every
+    other client send strlen + 1. A generated keymap here ends at its last
+    token."""
+    sent = []
+
+    class Fake(_RecordingPointer):
+        def __init__(self):
+            super().__init__()
+            self._sock = type("S", (), {"sendmsg": lambda _s, bufs, anc: sent.append(bufs[0])})()
+
+    text = b"xkb_keymap {\n};\n"
+    Fake()._upload_keymap(7, text)
+    obj, _ = struct.unpack_from("<II", sent[0])
+    fmt, size = struct.unpack_from("<II", sent[0], 8)
+    assert (obj, fmt) == (7, wire.XKB_KEYMAP_FORMAT_V1)
+    assert size == len(text) + 1
+
+    sent.clear()
+    Fake()._upload_keymap(7, text + b"\0")  # already terminated: not twice
+    assert struct.unpack_from("<II", sent[0], 8)[1] == len(text) + 1
+
+
+def test_type_text_and_key_combo_release_their_keyboard():
+    """A kept virtual keyboard stays the seat's, with its own keymap, which
+    is why mod_keys destroys its own."""
+    sent = []
+
+    class Fake(wire.VirtualKeyboard):
+        def __init__(self):
+            pass
+
+        def _new_keyboard(self):
+            return 5
+
+        def _upload_keymap(self, kb, keymap):
+            pass
+
+        def _send(self, obj, opcode, body=b""):
+            sent.append((obj, opcode))
+
+        def _roundtrip(self, collect_globals=False):
+            return []
+
+    Fake().type_text("ab")
+    assert sent[-1] == (5, wire.VK_DESTROY)
+    sent.clear()
+    Fake().key_combo(["ctrl"], "a")
+    assert sent[-1] == (5, wire.VK_DESTROY)
+
+
+def test_move_to_starts_at_the_layout_origin_and_stays_inside_it():
+    moves = []
+
+    class Fake(_RecordingPointer):
+        def move(self, dx, dy):
+            moves.append((dx, dy))
+            if self._pos is not None:
+                self._pos = (self._pos[0] + dx, self._pos[1] + dy)
+
+    p = Fake()
+    p.move_to(10, 20, origin=(-100, -50), limits=(-100, -50, 200, 100))
+    assert moves[:-1] == [(-4000, -4000)] * 10
+    assert moves[-1] == (110, 70)  # the sweep parked at the origin, then to (10, 20)
+    p.move_to(500, 500, origin=(-100, -50), limits=(-100, -50, 200, 100))
+    assert moves[-1] == (89, 29)  # clamped to the layout's last pixel, (99, 49)
+
+
+def test_wanted_seat_accepts_the_old_name(monkeypatch):
+    monkeypatch.delenv("HYPRANIUM_SEAT", raising=False)
+    monkeypatch.setenv("HYPRUSE_SEAT", "seat2")
+    assert wire._wanted_seat() == "seat2"
+    monkeypatch.setenv("HYPRANIUM_SEAT", "seat1")
+    assert wire._wanted_seat() == "seat1"

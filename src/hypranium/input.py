@@ -701,29 +701,52 @@ _check_button = check_button  # the private names predate the dry run
 _check_xy = check_xy
 
 
-_LAYOUT_TTL = 2.0  # seconds one monitor-layout read serves the nudge
+_LAYOUT_TTL = 2.0  # seconds one monitor-layout read serves a drag
 _layout: tuple[float, list[dict[str, Any]]] | None = None
 
 
-def _nudge_direction(x: int, y: int) -> int:
-    """+1, or -1 where the pixel right of (x, y) is on no monitor. Hyprland
-    keeps the cursor on the layout, so there the +1 would be clamped and the
-    -1 would leave the cursor a pixel short. The layout is read at most once
-    per _LAYOUT_TTL, since a drag moves a dozen times in a fraction of a
-    second; when it cannot be read the nudge goes right."""
+def _monitors() -> list[dict[str, Any]] | None:
+    """The monitors, read at most once per _LAYOUT_TTL (a drag moves a dozen
+    times in a fraction of a second), or None when they cannot be read."""
     global _layout
     now = time.monotonic()
     if _layout is None or now - _layout[0] > _LAYOUT_TTL:
         try:
             _layout = (now, hyprctl.query("monitors"))
         except Exception:
-            return 1
-    monitors = _layout[1]
+            return None
+    return _layout[1]
+
+
+def _nudge_direction(x: int, y: int) -> int:
+    """+1, or -1 where the pixel right of (x, y) is on no monitor. Hyprland
+    keeps the cursor on the layout, so there the +1 would be clamped and the
+    -1 would leave the cursor a pixel short; when the layout cannot be read
+    the nudge goes right."""
+    monitors = _monitors()
+    if monitors is None:
+        return 1
     with contextlib.suppress(KeyError, TypeError, ValueError):
         if (hyprctl.monitor_at(monitors, x + 1, y) is None
                 and hyprctl.monitor_at(monitors, x - 1, y) is not None):
             return -1
     return 1
+
+
+def _layout_bounds() -> tuple[int, int, int, int] | None:
+    """The bounding rect of every monitor in global logical pixels, or None
+    when the layout cannot be read: the space a second seat's absolute
+    pointer may move in (see VirtualPointer.move_to)."""
+    monitors = _monitors()
+    if not monitors:
+        return None
+    with contextlib.suppress(KeyError, TypeError, ValueError):
+        rects = [hyprctl.logical_rect(m) for m in monitors]
+        x0, y0 = min(r[0] for r in rects), min(r[1] for r in rects)
+        x1 = max(r[0] + r[2] for r in rects)
+        y1 = max(r[1] + r[3] for r in rects)
+        return x0, y0, x1 - x0, y1 - y0
+    return None
 
 
 def move(x: float, y: float) -> None:
@@ -735,7 +758,12 @@ def move(x: float, y: float) -> None:
         def run(p: VirtualPointer) -> bool:
             if not p.on_named_seat:
                 return False
-            p.move_to(x, y)
+            bounds = _layout_bounds()
+            if bounds is None:
+                p.move_to(x, y)
+            else:
+                bx, by, bw, bh = bounds
+                p.move_to(x, y, origin=(bx, by), limits=bounds)
             return True
 
         if _with_pointer(run):
@@ -776,6 +804,11 @@ def _holding(mods: list[str] | tuple[str, ...]) -> Iterator[None]:
         held, _held_mods = _held_mods, None
         if held is not None:
             held[0].mod_keys(held[1], RELEASED)
+            # the release's modifiers event clears Caps/Num Lock and the group
+            # for the app (see restore_locks), which keys restore but a
+            # pointer action used to leave cleared
+            with contextlib.suppress(Exception):
+                restore_locks()
 
 
 def click(

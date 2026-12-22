@@ -264,3 +264,37 @@ def test_a_failed_move_mid_drag_still_releases_the_button(monkeypatch):
         hinput.drag(0, 0, 300, 0)
     assert vp.events == [("left", PRESSED), ("left", RELEASED)]
     assert hinput._held_button is None
+
+
+def test_layout_bounds_is_the_union_of_the_monitors(monkeypatch):
+    monitors = [
+        {"name": "a", "x": -1920, "y": 0, "width": 1920, "height": 1080, "scale": 1.0},
+        {"name": "b", "x": 0, "y": 0, "width": 1280, "height": 720, "scale": 1.0},
+    ]
+    monkeypatch.setattr(hinput, "_monitors", lambda: monitors)
+    assert hinput._layout_bounds() == (-1920, 0, 3200, 1080)
+
+
+def test_layout_bounds_is_none_when_the_layout_cannot_be_read(monkeypatch):
+    monkeypatch.setattr(hinput, "_monitors", lambda: None)
+    assert hinput._layout_bounds() is None
+
+
+def test_a_pointer_action_with_mods_hands_the_lock_state_back(monkeypatch):
+    from hypranium.wire import PRESSED, RELEASED
+
+    seen = []
+
+    class FakePointer:
+        def mod_keys(self, mods, state):
+            seen.append(("keys", tuple(mods), state))
+
+    monkeypatch.setattr(hinput, "_with_pointer", lambda fn: fn(FakePointer()))
+    monkeypatch.setattr(hinput, "restore_locks", lambda: seen.append("restored"))
+    with hinput._holding(["ctrl"]):
+        pass
+    assert seen == [("keys", ("ctrl",), PRESSED), ("keys", ("ctrl",), RELEASED), "restored"]
+    seen.clear()
+    with hinput._holding([]):
+        pass
+    assert seen == []
