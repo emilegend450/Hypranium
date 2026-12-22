@@ -118,6 +118,9 @@ def test_the_command_runs_our_own_config(monkeypatch):
 
 
 def test_start_builds_a_private_session(tmp_path, monkeypatch, spawned):
+    host_config = tmp_path / "host-config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(host_config))
+    monkeypatch.setenv("DISPLAY", ":1")
     desktop, host = started(tmp_path, monkeypatch)
     try:
         runtime = desktop.runtime_dir
@@ -130,6 +133,14 @@ def test_start_builds_a_private_session(tmp_path, monkeypatch, spawned):
         assert os.environ["WAYLAND_DISPLAY"] == "wayland-1"
         assert os.environ["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={runtime / 'bus'}"
         assert "AT_SPI_BUS_ADDRESS" not in os.environ
+        # the private session bus sees the private runtime dir but keeps the
+        # owner's config home, and never the host's display
+        dbus_argv, dbus_kwargs = spawned[0]
+        assert dbus_argv[0] == "dbus-daemon"
+        assert dbus_kwargs["env"]["XDG_RUNTIME_DIR"] == str(runtime)
+        assert dbus_kwargs["env"]["XDG_CONFIG_HOME"] == str(host_config)
+        assert "WAYLAND_DISPLAY" not in dbus_kwargs["env"]
+        assert "DISPLAY" not in dbus_kwargs["env"]
         # hidden: the compositor is headless, with the private bus and config
         argv, kwargs = compositor_calls(spawned)[0]
         assert argv == ["Hyprland", "--config", str(runtime / "config" / "hypr" / "hyprland.conf")]
@@ -137,6 +148,7 @@ def test_start_builds_a_private_session(tmp_path, monkeypatch, spawned):
         assert kwargs["env"]["XDG_CONFIG_HOME"] == str(runtime / "config")
         assert kwargs["env"]["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={runtime / 'bus'}"
         assert "WAYLAND_DISPLAY" not in kwargs["env"]
+        assert "DISPLAY" not in kwargs["env"]
         assert "AT_SPI_BUS_ADDRESS" not in kwargs["env"]
         assert "HYPRLAND_INSTANCE_SIGNATURE" not in kwargs["env"]
         assert not (runtime / "host-wayland-0").exists()  # no host socket drawn
@@ -316,8 +328,19 @@ def test_a_document_portal_mount_is_unmounted_before_removal(tmp_path, monkeypat
     monkeypatch.setattr(session.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(session.subprocess, "run",
                         lambda argv, **kwargs: (ran.append(argv), Done())[1])
-    session._unmount_doc_portal(runtime)
+    assert session._unmount_doc_portal(runtime) is True
     assert ran and ran[0][:3] == ["fusermount3", "-u", "-z"] and ran[0][3] == str(runtime / "doc")
+
+
+def test_a_mount_that_will_not_unmount_is_not_deleted_through(tmp_path, monkeypatch):
+    runtime = tmp_path / "runtime"
+    (runtime / "doc").mkdir(parents=True)
+    monkeypatch.setattr(session, "_unmount_doc_portal", lambda runtime: False)
+    monkeypatch.setattr(session, "_terminate_bound", lambda runtime: None)
+    removed = []
+    monkeypatch.setattr(session.shutil, "rmtree", lambda path, **kw: removed.append(path))
+    assert session._cleanup_runtime(runtime) is False
+    assert removed == [] and runtime.exists()
 
 
 def test_bound_pids_read_environ_and_cmdline(tmp_path):
@@ -337,6 +360,51 @@ def test_bound_pids_read_environ_and_cmdline(tmp_path):
     fake_pid(os.getpid(), environ=f"XDG_RUNTIME_DIR={runtime}".encode())
     (proc_root / "self").mkdir()  # not a pid
     assert sorted(session._bound_pids(runtime, proc_root)) == [101, 102]
+
+
+# --- process groups ------------------------------------------------------------
+
+
+def test_terminate_group_signals_the_whole_group_first(monkeypatch):
+    proc = FakeProc(41000)
+    signals = []
+    monkeypatch.setattr(session.os, "getpgid",
+                        lambda pid: 41000 if pid == proc.pid else 999)
+    monkeypatch.setattr(session.os, "killpg",
+                        lambda pgid, sig: signals.append((pgid, sig)))
+    session._terminate_group(proc)
+    assert signals == [(41000, signal.SIGTERM)]
+    assert proc.terminated is False  # the group got it, not just the leader
+
+
+def test_terminate_group_kills_a_group_that_lingers(monkeypatch):
+    proc = FakeProc(41000)
+    signals = []
+    monkeypatch.setattr(session.os, "getpgid",
+                        lambda pid: 41000 if pid == proc.pid else 999)
+    monkeypatch.setattr(session.os, "killpg",
+                        lambda pgid, sig: signals.append((pgid, sig)))
+
+    def wait(timeout=None):
+        if (41000, signal.SIGKILL) not in signals:
+            raise subprocess.TimeoutExpired("nested", timeout)
+        return -9
+
+    proc.wait = wait
+    session._terminate_group(proc)
+    assert signals == [(41000, signal.SIGTERM), (41000, signal.SIGKILL)]
+
+
+def test_terminate_group_never_signals_its_own_group(monkeypatch):
+    proc = FakeProc(41000)
+    monkeypatch.setattr(session.os, "getpgid", lambda pid: 1234)  # pid 0's too
+
+    def never(*args):
+        raise AssertionError("killpg on a process group from a unit test")
+
+    monkeypatch.setattr(session.os, "killpg", never)
+    session._terminate_group(proc)
+    assert proc.terminated is True
 
 
 # --- stale dirs ----------------------------------------------------------------
@@ -454,6 +522,21 @@ def test_status_in_a_live_session_lists_managed_apps(monkeypatch):
     assert status["managed_apps"] == [{"class": "kitty", "pid": 7, "workspace": 3}]
 
 
+def test_status_in_a_live_session_reports_an_unreachable_compositor(monkeypatch):
+    from hypranium import hyprctl
+
+    monkeypatch.setenv("HYPRANIUM_SESSION", "live")
+
+    def unreachable():
+        raise hyprctl.HyprctlError("no compositor in unit tests")
+
+    monkeypatch.setattr(session, "_nested_clients", unreachable)
+    status = session.status()
+    assert status["compositor"]["running"] is False
+    assert "no compositor" in status["compositor"]["error"]
+    assert status["managed_apps"] == []
+
+
 def test_status_without_a_nested_desktop_does_not_read_the_host(monkeypatch):
     monkeypatch.setenv("HYPRANIUM_SESSION", "nested")
     monkeypatch.setattr(session, "_nested_clients", _boom)
@@ -520,3 +603,41 @@ def test_resize_in_dry_run_changes_nothing(tmp_path, monkeypatch, spawned):
         assert len(compositor_calls(spawned)) == 1
     finally:
         desktop.stop()
+
+
+# --- the tools over it ---------------------------------------------------------
+
+
+def test_desktop_resize_validates_the_size(monkeypatch):
+    from hypranium import server as srv
+
+    def never():
+        raise AssertionError("a bad size reached the nested desktop")
+
+    monkeypatch.setattr(session, "require_nested", never)
+    for width, height in ((0, 600), (800, 0), (8193, 600), (800, 8193)):
+        with pytest.raises(ValueError, match="1 to 8192"):
+            srv.desktop_resize(width, height)
+
+
+def test_desktop_resize_tool_passes_the_dry_run(monkeypatch):
+    from hypranium import server as srv
+
+    calls = []
+
+    class FakeNested:
+        def resize(self, width, height, dry=False):
+            calls.append((width, height, dry))
+            return f"would resize to {width}x{height}"
+
+    monkeypatch.setattr(session, "require_nested", lambda: FakeNested())
+    monkeypatch.setenv("HYPRANIUM_DRYRUN", "1")
+    assert srv.desktop_resize(800, 600) == "would resize to 800x600"
+    assert calls == [(800, 600, True)]
+
+
+def test_session_status_tool_is_the_session_view(monkeypatch):
+    from hypranium import server as srv
+
+    monkeypatch.setattr(session, "status", lambda: {"mode": "nested"})
+    assert srv.session_status() == {"mode": "nested"}

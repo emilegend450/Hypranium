@@ -4075,6 +4075,7 @@ def session_status() -> dict[str, Any]:
 
 
 @journal.journaled("act")
+@_acting
 def desktop_resize(width: int, height: int) -> str:
     """Restart the nested desktop's output at WIDTH x HEIGHT pixels (PRD
     section 6). Only in a nested session, and refused while any window is
@@ -5426,7 +5427,11 @@ def main() -> None:
     if sys.stdin is None or sys.stdin.isatty():
         print(_INTERACTIVE_HELP.format(version=__version__), file=sys.stderr)
         return
-    session.ensure_session_env()
+    try:
+        session.ensure_session_env()
+    except Exception as exc:  # the MCP client reads stderr: say why, no traceback
+        print(f"hypranium: error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
     indicator.enable()
     safety.init()
     safety.on_shutdown(hinput.release_held)  # kill switch mid-drag: release first

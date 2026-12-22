@@ -38,6 +38,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -70,6 +71,17 @@ def mode() -> str:
 
 def _runtime_dir() -> Path:
     return Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+
+
+def host_runtime_dir() -> Path:
+    """The runtime dir of the process that started this one: the human's,
+    even while a nested desktop has replaced XDG_RUNTIME_DIR. What must stay
+    visible to them (the activity beacon, `hypranium stop`) lives there."""
+    if _nested is not None:
+        saved = _nested._saved_env.get("XDG_RUNTIME_DIR")
+        if saved:
+            return Path(saved)
+    return _runtime_dir()
 
 
 def discover_hyprland_instance(runtime: Path) -> str | None:
@@ -306,16 +318,17 @@ class NestedSession:
         )
 
     def _sandbox_env(self) -> dict[str, str]:
-        """The host's environment with the private session in place of it:
-        its own runtime and config home, its own session bus, and none of the
-        host's accessibility bus or compositor identity. HOME stays: the
-        agent works on the owner's real documents."""
+        """The private session every nested process shares: its own runtime
+        dir and session bus, none of the host's compositor identity or
+        display (a D-Bus-activated service must not reach the human's), and
+        none of the host's accessibility bus. HOME and XDG_CONFIG_HOME stay
+        the owner's, so apps keep their real settings."""
         e = os.environ.copy()
         e["XDG_RUNTIME_DIR"] = str(self._require_runtime())
-        e["XDG_CONFIG_HOME"] = str(self.config_home())
         e.pop("AT_SPI_BUS_ADDRESS", None)  # resolved from the private bus instead
         e.pop("NO_AT_BRIDGE", None)
-        e.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
+        for name in ("HYPRLAND_INSTANCE_SIGNATURE", "WAYLAND_DISPLAY", "DISPLAY"):
+            e.pop(name, None)
         if self.dbus_address:
             e["DBUS_SESSION_BUS_ADDRESS"] = self.dbus_address
         else:
@@ -323,12 +336,12 @@ class NestedSession:
         return e
 
     def _compositor_env(self) -> dict[str, str]:
-        """What the nested compositor runs with: the sandbox environment, no
-        host compositor identity, and the host's Wayland socket only in
-        nested-window, where its window is drawn in the host session."""
+        """What the nested compositor runs with: the sandbox environment, a
+        private config home so it never reads the owner's hyprland.conf, and
+        the host's Wayland socket only in nested-window, where its window is
+        drawn in the host session."""
         e = self._sandbox_env()
-        e.pop("WAYLAND_DISPLAY", None)
-        e.pop("DISPLAY", None)  # never an X11 fallback: hidden means headless
+        e["XDG_CONFIG_HOME"] = str(self.config_home())
         if self.mode == "nested-window":
             host = self._host_wayland
             if host is None:
@@ -478,7 +491,12 @@ class NestedSession:
         self.dbus_proc = None
         self._log_path = None
         if self.runtime_dir is not None:
-            _cleanup_runtime(self.runtime_dir)
+            if not _cleanup_runtime(self.runtime_dir):
+                print(
+                    f"hypranium: warning: left {self.runtime_dir} in place: its document "
+                    "portal mount could not be unmounted",
+                    file=sys.stderr,
+                )
             self.runtime_dir = None
         self.dbus_address = self.instance = self.wayland_display = ""
         self._leave_env()
@@ -544,8 +562,20 @@ def status() -> dict[str, Any]:
     action targets, and the apps hypranium opened in it."""
     requested = requested_mode()
     desktop = _nested if _nested is not None and _nested.running else None
+    clients: list[dict[str, Any]] = []
+    error = ""
+    if requested == "live" or desktop is not None:
+        # never read the host's desktop in nested mode without a nested session
+        from hypranium import hyprctl
+
+        try:
+            clients = _nested_clients()
+        except hyprctl.HyprctlError as exc:  # unreachable is a status, not a crash
+            error = str(exc)
     if requested == "live":
-        compositor: dict[str, Any] = {"kind": "hyprland", "nested": False, "running": True}
+        compositor: dict[str, Any] = {
+            "kind": "hyprland", "nested": False, "running": not error
+        }
     elif desktop is not None:
         compositor = {
             "kind": "hyprland",
@@ -556,9 +586,10 @@ def status() -> dict[str, Any]:
         }
     else:
         compositor = {"kind": "hyprland", "nested": True, "running": False}
+    if error:
+        compositor["error"] = error
     apps: list[dict[str, Any]] = []
-    if requested == "live" or desktop is not None:
-        # never read the host's desktop in nested mode without a nested session
+    if clients:
         from hypranium import hyprctl, trust
 
         owned = trust.owned()
@@ -568,7 +599,7 @@ def status() -> dict[str, Any]:
                 "pid": c.get("pid"),
                 "workspace": hyprctl.workspace_ref(c.get("workspace")),
             }
-            for c in _nested_clients()
+            for c in clients
             if c.get("address") in owned
         ]
     # None when nested and nothing is running: the host's variables are not
@@ -623,27 +654,32 @@ def cleanup_stale(root: Path | None = None) -> list[Path]:
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
-            _cleanup_runtime(candidate)
-            removed.append(candidate)
+            if _cleanup_runtime(candidate):
+                removed.append(candidate)
         except OSError:
             pass  # alive, or another user's: not ours to remove
     return removed
 
 
-def _cleanup_runtime(runtime: Path) -> None:
+def _cleanup_runtime(runtime: Path) -> bool:
     """Remove a nested runtime dir safely: unmount any document portal mount
     (deleting through it could touch the owner's real documents), terminate
-    helpers still bound to it, then delete it."""
+    helpers still bound to it, then delete it. False, and nothing deleted,
+    when the mount could not be unmounted: a stale dir is the lesser evil."""
     _unmount_doc_portal(runtime)
     _terminate_bound(runtime)
-    _unmount_doc_portal(runtime)
+    if not _unmount_doc_portal(runtime):
+        return False
     shutil.rmtree(runtime, ignore_errors=True)
+    return True
 
 
-def _unmount_doc_portal(runtime: Path) -> None:
+def _unmount_doc_portal(runtime: Path) -> bool:
+    """Unmount the document portal's FUSE mount inside the runtime dir.
+    True when nothing is mounted there afterwards."""
     doc = runtime / "doc"  # the xdg-document-portal's FUSE mount
     if not doc.exists():
-        return
+        return True
     for tool in ("fusermount3", "fusermount", "umount"):
         if shutil.which(tool) is None:
             continue
@@ -656,7 +692,8 @@ def _unmount_doc_portal(runtime: Path) -> None:
         except (OSError, subprocess.TimeoutExpired):
             continue
         if done.returncode == 0:
-            return
+            return True
+    return not doc.exists()
 
 
 def _bound_pids(runtime: Path, proc_root: Path = Path("/proc")) -> list[int]:

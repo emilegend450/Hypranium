@@ -44,5 +44,7 @@ draws the same desktop as a window in your session, so you can watch it.
 `HYPRANIUM_SESSION=live` attaches to the human's own desktop. A shell verb
 in nested mode starts its own desktop for the call and tears it down after
 (so apps do not persist between verbs); the MCP server keeps one for its
-lifetime. The old `HYPRUSE_*` environment names are still accepted as a
-fallback.
+lifetime. The nested desktop needs Hyprland installed: on a machine without
+it (or to drive the desktop you are looking at), set
+`HYPRANIUM_SESSION=live`. The old `HYPRUSE_*` environment names are still
+accepted as a fallback.
