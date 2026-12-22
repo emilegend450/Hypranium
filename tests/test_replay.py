@@ -427,3 +427,40 @@ def test_aborting_the_countdown_exits_cleanly(journal_file, live, calls, monkeyp
     monkeypatch.setattr(cli, "_countdown", lambda s: False)
     assert cli.replay([str(journal_file), "--execute"]) == 1
     assert calls == []
+
+
+def test_mcp_recorded_tool_names_replay(tmp_path, live, capsys, monkeypatch):
+    # the MCP registry journals its own tool names (window_act, ...), which
+    # run the same actions as the CLI verbs: they must not read as
+    # "recorded by a newer hypranium" and abort the whole replay
+    entries = [
+        {"v": 1, "seq": 1, "ts": "2026-08-02T09:00:00.000Z", "kind": "act",
+         "tool": "window_act",
+         "args": {"action": "focus_window", "target": "0xabc", "then": "desktop"},
+         "outcome": "ok", "ms": 5, "result": "focused 0xabc"},
+        {"v": 1, "seq": 2, "ts": "2026-08-02T09:00:01.000Z", "kind": "act",
+         "tool": "workspace_act", "args": {"action": "workspace", "workspace": "2"},
+         "outcome": "ok", "ms": 5},
+        {"v": 1, "seq": 3, "ts": "2026-08-02T09:00:02.000Z", "kind": "act",
+         "tool": "pointer_act", "args": {"action": "click", "x": 1, "y": 2},
+         "outcome": "ok", "ms": 5},
+    ]
+    path = tmp_path / "mcp.ndjson"
+    path.write_text("".join(json.dumps(e) + "\n" for e in entries))
+    seen: list[tuple] = []
+    # pointer_act is the MCP name of the pointer function, the others are
+    # functions of their own
+    for name in ("window_act", "workspace_act", "pointer"):
+        monkeypatch.setattr(
+            srv, name, lambda _n=name, **kw: seen.append((_n, kw)) or f"{_n} ok")
+    assert cli.replay([str(path), "--execute", "--yes"]) == 0
+    assert [name for name, _ in seen] == ["window_act", "workspace_act", "pointer"]
+    # the recorded then='desktop' observation is dropped, as for the old names
+    assert seen[0][1] == {"action": "focus_window", "target": "0xabc", "then": "none"}
+    assert "replayed 3 action(s)" in capsys.readouterr().out
+
+
+def test_an_mcp_marks_click_still_needs_a_live_capture(tmp_path, live, capsys):
+    path = _one(tmp_path, tool="ui_act", args={"mark": 2})
+    assert cli.replay([str(path), "--execute", "--yes"]) == 1
+    assert "ui_act(mark=2) needs a live marks capture" in capsys.readouterr().out

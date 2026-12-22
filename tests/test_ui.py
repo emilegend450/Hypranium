@@ -307,8 +307,8 @@ def test_an_unfiltered_read_of_a_browser_leaves_its_chrome_out_and_says_so(brows
     browser["report"] = {"chrome": 14}
     out = srv.ui(window="0xw")
     assert browser["asked"] == [True]
-    assert out[-1] == {"note": srv._CHROME_NOTE}
-    assert "ui(name=...) finds them" in srv._CHROME_NOTE
+    assert out[-1] == {"note": srv._chrome_note()}
+    assert "ui_tree(name=...) finds them" in srv._chrome_note()
 
 
 def test_a_read_by_name_and_a_non_browser_keep_the_chrome(browser, wired):
@@ -396,8 +396,9 @@ def gtk(wired, monkeypatch):
 
 def test_a_gtk4_window_says_once_that_its_points_sit_off_its_controls(gtk):
     out = srv.ui(window="0xw")
-    assert out[-1] == {"note": srv._GTK4_NOTE}
-    assert "25 px up and left" in srv._GTK4_NOTE and "ui_act" in srv._GTK4_NOTE
+    assert out[-1] == {"note": srv._gtk4_positions_note()}
+    note = srv._gtk4_positions_note()
+    assert "25 px up and left" in note and "ui_act" in note
     assert "note" not in srv.ui(window="0xw")[-1]  # once per window a session
 
 
@@ -421,4 +422,4 @@ def test_read_only_mode_gets_no_positions_note(gtk, monkeypatch):
 
 def test_then_ui_carries_the_positions_note(gtk):
     out = srv._acted("pressed", "ui", window="0xw")
-    assert srv._GTK4_NOTE in out[-1].text
+    assert srv._gtk4_positions_note() in out[-1].text

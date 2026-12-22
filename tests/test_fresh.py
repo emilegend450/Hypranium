@@ -292,7 +292,7 @@ def test_a_page_missing_on_screen_is_not_captured(desk, wakes, monkeypatch):
     calls = _tree(monkeypatch, [([_el("Back")], {"placeholder": True})])
     out = srv.ui(window="0xb", name="Back")
     assert wakes == [] and len(calls) == 1
-    assert out[-1] == {"note": srv._UNDELIVERED}
+    assert out[-1] == {"note": srv._undelivered()}
 
 
 def test_a_read_of_a_missing_page_is_not_pressed_from(desk, wakes, monkeypatch):

@@ -805,8 +805,14 @@ def _stale(entries: list[dict[str, Any]]) -> list[str]:
     return sorted(wanted - live)
 
 
-# The replayable tools that take `then`
-_TAKES_THEN = ("pointer", "keyboard", "click_ui", "hypr", "use_bind")
+# The replayable tools that take `then`, by CLI verb and MCP name
+_TAKES_THEN = ("pointer", "keyboard", "click_ui", "hypr", "use_bind",
+               "pointer_act", "key_act", "ui_act", "window_act", "workspace_act")
+
+# The MCP tool names that are only registration names of a CLI function
+# (server registers the same function under both): replay calls the function.
+_MCP_ALIASES = {"pointer_act": "pointer", "key_act": "keyboard", "ui_act": "click_ui",
+                "app_launch": "launch", "clipboard_io": "clipboard"}
 
 
 def _replay_args(entry: dict[str, Any]) -> dict[str, Any]:
@@ -851,17 +857,17 @@ def _unreplayable(entries: list[dict[str, Any]]) -> list[str]:
             reasons.append(f"seq {seq}: {_safe(tool)} (recorded by a newer hypranium)")
         elif not args:
             reasons.append(f"seq {seq}: {_safe(tool)} has no recorded arguments")
-        elif tool == "click_ui" and args.get("mark"):
+        elif tool in ("click_ui", "ui_act") and args.get("mark"):
             # marks live in the server process that drew them, so a fresh
             # replay has no numbering to resolve `mark` against
             mark = _safe(args["mark"])
-            reasons.append(f"seq {seq}: click_ui(mark={mark}) needs a live marks capture")
-        elif tool == "pointer" and args.get("shot") or tool == "sequence" and any(
+            reasons.append(f"seq {seq}: {_safe(tool)}(mark={mark}) needs a live marks capture")
+        elif tool in ("pointer", "pointer_act") and args.get("shot") or tool == "sequence" and any(
                 isinstance(step, dict) and step.get("shot") for step in args.get("steps") or []):
             # a shot's transform lives in the process that took it, and its
             # pixels show a screen that is gone
             reasons.append(f"seq {seq}: a point from a shot needs a live screenshot")
-        elif tool == "clipboard" and not _flag_on("CLIPBOARD"):
+        elif tool in ("clipboard", "clipboard_io") and not _flag_on("CLIPBOARD"):
             # the clipboard tool is opt-in on the SERVER; replay must not
             # be the way around that gate
             reasons.append(
@@ -1020,6 +1026,7 @@ def replay(argv: list[str]) -> int:
     from hypranium import input as hinput
     from hypranium import safety, server, session
 
+    server.use_plain_blocks()  # the CLI's own names in the tools' messages
     session.ensure_session_env()
     # a replay's own actions are journaled, but marked, so that replaying
     # this file again does not run both the original actions and these
@@ -1039,7 +1046,8 @@ def replay(argv: list[str]) -> int:
             time.sleep(gap)
         previous = entry
         seq = _safe(entry.get("seq"))
-        tool = getattr(server, str(entry.get("tool")))  # the pre-flight above vetted the name
+        # the pre-flight above vetted the name
+        tool = getattr(server, _MCP_ALIASES.get(str(entry.get("tool")), str(entry.get("tool"))))
         try:
             result = tool(**_replay_args(entry))
         except KeyboardInterrupt:
