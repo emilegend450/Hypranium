@@ -627,8 +627,9 @@ REPLAYABLE = (
 
 # Recorded, but never re-issued: `sequence`'s steps are recorded
 # individually (each with `parent` set), so replaying the wrapper as well
-# would run everything twice.
-_NOT_REPLAYED = ("sequence",)
+# would run everything twice. `desktop_resize` restarts the nested
+# compositor, which closes the windows the rest of a replay acts on.
+NOT_REPLAYED = ("sequence", "desktop_resize")
 
 
 def replayable(entry: dict[str, Any]) -> bool:
@@ -644,6 +645,6 @@ def replayable(entry: dict[str, Any]) -> bool:
     return (
         entry.get("kind") == "act"
         and entry.get("outcome") == "ok"
-        and entry.get("tool") not in _NOT_REPLAYED
+        and entry.get("tool") not in NOT_REPLAYED
         and not entry.get("by")
     )

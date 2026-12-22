@@ -7,9 +7,9 @@ import pytest
 from hypranium import server as srv
 
 OBSERVE = {"desktop_state", "screen_shot", "screen_zoom", "ui_tree", "ui_find", "marks",
-           "binds", "ui_wait", "assert_state", "health_check"}
+           "binds", "ui_wait", "assert_state", "health_check", "session_status"}
 ACT = {"pointer_act", "key_act", "ui_act", "window_act", "workspace_act", "app_launch",
-       "use_bind", "sequence"}
+       "use_bind", "sequence", "desktop_resize"}
 
 
 def _tool_names(module):
@@ -79,7 +79,7 @@ def test_clipboard_is_double_gated(reloaded, monkeypatch):
 # every acting tool name, old (the CLI verbs) or new (the MCP tools), as a
 # word (so "launchers" does not match "app_launch")
 _ACT_REF = re.compile(
-    r"\b(pointer|keyboard|click_ui|hypr|launch|use_bind|sequence|clipboard"
+    r"\b(pointer|keyboard|click_ui|hypr|launch|use_bind|sequence|clipboard|desktop_resize"
     r"|pointer_act|key_act|ui_act|window_act|workspace_act|app_launch|clipboard_io)\b"
 )
 

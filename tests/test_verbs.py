@@ -35,6 +35,19 @@ def isolated(tmp_path, monkeypatch):
     trust._owned.clear()
 
 
+def test_a_nested_desktop_that_cannot_start_is_one_line(monkeypatch, capsys):
+    # starting the nested session can fail (no Hyprland installed): the
+    # shell contract is one line on stderr, never a traceback
+    def broken():
+        raise session.NestedError("Hyprland not found: install it")
+
+    monkeypatch.setattr(session, "ensure_session_env", broken)
+    assert verbs.main(["desktop"]) == verbs.EXIT_ERROR
+    err = capsys.readouterr().err
+    assert err == "hypranium: error: Hyprland not found: install it\n"
+    assert "Traceback" not in err
+
+
 @pytest.fixture
 def stub(monkeypatch):
     """Replace a tool function with a recorder that returns a canned result."""

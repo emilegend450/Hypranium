@@ -84,7 +84,10 @@ def _check_deps() -> tuple[bool, str]:
 def _check_session() -> tuple[bool, str]:
     from hypranium import hyprctl, session
 
-    session.ensure_session_env()
+    try:
+        session.ensure_session_env()
+    except Exception as exc:  # doctor reports, it never tracebacks
+        return False, str(exc) or type(exc).__name__
     sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
     if not sig:
         return False, "no Hyprland instance found (is Hyprland running?)"
@@ -961,11 +964,25 @@ def replay(argv: list[str]) -> int:
     if source is None or not source.exists():
         print(f"no journal at {source}; set HYPRANIUM_JOURNAL=1 in the server env to record one")
         return 1
-    plan = [e for e in journal.read(source) if journal.replayable(e)]
+    entries = list(journal.read(source))
+    plan = [e for e in entries if journal.replayable(e)]
     if args.start:
         plan = [e for e in plan if e.get("seq", 0) >= args.start]
     if args.end:
         plan = [e for e in plan if e.get("seq", 0) <= args.end]
+    # What this run deliberately leaves out: a successful act entry in range
+    # that replay never re-issues. `sequence` is not counted, its steps are
+    # in the plan on their own.
+    skipped = [
+        e for e in entries
+        if e.get("kind") == "act" and e.get("outcome") == "ok" and not e.get("by")
+        and e.get("tool") in journal.NOT_REPLAYED and e.get("tool") != "sequence"
+        and (not args.start or e.get("seq", 0) >= args.start)
+        and (not args.end or e.get("seq", 0) <= args.end)
+    ]
+    if skipped:
+        names = ", ".join(sorted({_safe(e.get("tool")) for e in skipped}))
+        print(f"note: {len(skipped)} recorded action(s) are never replayed ({names})\n")
     if not plan:
         print(f"{source}: nothing to replay in that range")
         return 1
@@ -1027,7 +1044,11 @@ def replay(argv: list[str]) -> int:
     from hypranium import safety, server, session
 
     server.use_plain_blocks()  # the CLI's own names in the tools' messages
-    session.ensure_session_env()
+    try:
+        session.ensure_session_env()
+    except Exception as exc:  # a nested desktop that cannot start: one line
+        print(f"hypranium: error: {exc}", file=sys.stderr)
+        return 1
     # a replay's own actions are journaled, but marked, so that replaying
     # this file again does not run both the original actions and these
     journal.set_origin("replay")

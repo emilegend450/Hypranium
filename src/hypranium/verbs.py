@@ -539,7 +539,10 @@ def run(tool: str, kwargs: dict[str, Any], *, json_out: bool = False,
     from hypranium import cli, cli_state, hyprctl, journal, safety, server, session, trust
     from hypranium import input as hinput
 
-    session.ensure_session_env()
+    try:
+        session.ensure_session_env()
+    except Exception as exc:  # a nested desktop that cannot start: one line, not a traceback
+        return _fail("error", str(exc) or type(exc).__name__, EXIT_ERROR)
     server.use_plain_blocks()  # a shell prints text and paths; no MCP types, no MCP import
     acting = tool in ACT or (tool == "clipboard" and kwargs.get("action") == "write")
     lock = None

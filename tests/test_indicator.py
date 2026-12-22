@@ -20,7 +20,7 @@ def live_serving(monkeypatch, tmp_path):
     """A live server whose runtime directory is the test's, from a clean
     indicator: no state carried from another test."""
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
-    monkeypatch.delenv("HYPRANIUM_SESSION", raising=False)
+    monkeypatch.setenv("HYPRANIUM_SESSION", "live")
     monkeypatch.setattr(indicator, "_enabled", True)
     monkeypatch.setattr(indicator, "_last_state", "")
     monkeypatch.setattr(indicator, "_since", "")
@@ -53,8 +53,18 @@ def test_since_is_when_the_state_began(live_serving):
     assert json.loads(state_file(live_serving).read_text())["since"] != old
 
 
-def test_a_nested_session_writes_nothing(live_serving, monkeypatch):
-    monkeypatch.setenv("HYPRANIUM_SESSION", "nested")
+@pytest.mark.parametrize("mode", ["nested", "nested-window"])
+def test_a_nested_session_writes_nothing(live_serving, monkeypatch, mode):
+    monkeypatch.setenv("HYPRANIUM_SESSION", mode)
+    for state in indicator.STATES:
+        indicator.update(state, tool="pointer_act")
+    assert not state_file(live_serving).exists()
+
+
+def test_the_default_session_is_nested_and_writes_nothing(live_serving, monkeypatch):
+    # nested is the default mode now, so an unset flag must keep the
+    # indicator off the human's bar too
+    monkeypatch.delenv("HYPRANIUM_SESSION", raising=False)
     for state in indicator.STATES:
         indicator.update(state, tool="pointer_act")
     assert not state_file(live_serving).exists()

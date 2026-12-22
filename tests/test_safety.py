@@ -1,5 +1,8 @@
 import json
 import os
+from types import SimpleNamespace
+
+import pytest
 
 from hypranium import safety
 
@@ -64,6 +67,46 @@ def test_server_main_registers_drag_release_cleanup(tmp_path, monkeypatch):
     srv.main()
     assert srv.hinput.release_held in safety._cleanups
     safety.shutdown()
+
+
+def test_the_beacon_stays_in_the_host_runtime_dir(tmp_path, monkeypatch):
+    # a nested desktop swaps XDG_RUNTIME_DIR in this process; the beacon is
+    # what the human's `hypranium stop` and the Waybar module read, so it
+    # must stay where they look
+    from hypranium import session
+
+    host, nested = tmp_path / "host", tmp_path / "nested"
+    host.mkdir()
+    nested.mkdir()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(host))
+    monkeypatch.setattr(
+        session, "_nested", SimpleNamespace(_saved_env={"XDG_RUNTIME_DIR": str(host)}))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(nested))  # after the swap
+    assert safety.state_path() == host / "hypranium" / "beacon.json"
+
+
+def test_server_main_reports_a_nested_start_failure_in_one_line(tmp_path, monkeypatch, capsys):
+    from hypranium import server as srv
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+
+    def broken():
+        raise srv.session.NestedError("Hyprland not found: install it")
+
+    monkeypatch.setattr(srv.session, "ensure_session_env", broken)
+    monkeypatch.setattr(srv.sys, "argv", ["hypranium"])
+
+    class Pipe:
+        def isatty(self):
+            return False
+
+    monkeypatch.setattr(srv.sys, "stdin", Pipe())
+    with pytest.raises(SystemExit) as exc:
+        srv.main()
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert err == "hypranium: error: Hyprland not found: install it\n"
+    assert "Traceback" not in err
 
 
 def test_shutdown_runs_registered_cleanups(tmp_path, monkeypatch):

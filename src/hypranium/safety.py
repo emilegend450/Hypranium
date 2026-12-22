@@ -44,8 +44,9 @@ _ACTION_JUNK = re.compile(r"[^A-Za-z0-9:_.-]+")
 
 
 def state_path() -> Path:
-    base = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
-    d = Path(base) / "hypranium"
+    from hypranium import session  # local: the beacon stays in the HOST runtime dir
+
+    d = session.host_runtime_dir() / "hypranium"
     d.mkdir(parents=True, exist_ok=True)
     return d / "beacon.json"
 

@@ -22,9 +22,9 @@
       "environmentVariables": [
         {
           "name": "HYPRANIUM_SESSION",
-          "description": "Which session this server is attached to: 'live' (the human's desktop, the default) or 'nested' / 'nested-window' (an agent-owned desktop, which writes no activity indicator). The nested launcher lands in M2.",
-          "default": "live",
-          "choices": ["live", "nested", "nested-window"]
+          "description": "Which session this server is attached to: 'nested' (the default: an agent-owned Hyprland desktop with its own runtime dir, session bus and compositor, which writes no activity indicator), 'nested-window' (the same desktop drawn as a window you can watch), or 'live' (the human's own desktop; set it explicitly to attach there, or on a machine without Hyprland).",
+          "default": "nested",
+          "choices": ["nested", "nested-window", "live"]
         },
         {
           "name": "HYPRANIUM_SCREENSHOT_MODE",
@@ -34,7 +34,7 @@
         },
         {
           "name": "HYPRANIUM_READONLY",
-          "description": "Set to 1 to expose only the observation tools (desktop_state, screen_shot, screen_zoom, ui_tree, ui_find, marks, binds, ui_wait, assert_state, health_check). The agent can see and narrate but cannot click, type, or launch.",
+          "description": "Set to 1 to expose only the observation tools (desktop_state, screen_shot, screen_zoom, ui_tree, ui_find, marks, binds, ui_wait, assert_state, health_check, session_status). The agent can see and narrate but cannot click, type, or launch.",
           "default": "0"
         },
         {
