@@ -6,8 +6,8 @@ import pytest
 
 from hypranium import server as srv
 
-OBSERVE = {"desktop_state", "screen_shot", "screen_zoom", "ui_tree", "marks", "binds",
-           "ui_wait", "health_check"}
+OBSERVE = {"desktop_state", "screen_shot", "screen_zoom", "text_find", "ui_tree", "marks",
+           "binds", "ui_wait", "health_check"}
 ACT = {"pointer_act", "key_act", "ui_act", "window_act", "workspace_act", "app_launch",
        "use_bind", "sequence"}
 

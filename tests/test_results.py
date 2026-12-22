@@ -59,7 +59,7 @@ def app(monkeypatch):
 
 def test_no_tool_advertises_an_output_schema(app):
     tools = asyncio.run(app.list_tools())
-    assert len(tools) == 17
+    assert len(tools) == 18
     for t in tools:
         assert t.model_dump(by_alias=True).get("outputSchema") is None, t.name
 
