@@ -662,7 +662,8 @@ def region_changed(
     """Wait until the pixels in a region change. grim captures of `region`
     "x,y,WxH" (default: the focused monitor) are compared with the one
     before, and a change must hold across two polls: a caret that blinks
-    does not count, a message that arrived does. `timeout` seconds (0.2-300),
+    usually does not count (both captures would have to catch it off), a
+    message that arrived does. `timeout` seconds (0.2-300),
     `poll` the gap between captures (0.1-5). On a change the region comes
     back as a screen_shot with its shot id; on the timeout, the largest
     change seen, and nothing was altered."""
