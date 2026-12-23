@@ -91,3 +91,23 @@ def test_the_tool_is_one_batched_read(monkeypatch):
     out = srv.window_layout()
     assert seen["cmds"] == ["clients", "monitors"]
     assert out["windows"][0]["address"] == "0x1"
+
+
+def test_tabs_of_one_group_do_not_overlap():
+    out = hyprctl.layout_from(
+        [client("0x1", [0, 0], [100, 100], grouped=["0x1", "0x2"]),
+         client("0x2", [0, 0], [100, 100], grouped=["0x1", "0x2"])],
+        MONITORS,
+    )
+    assert out["overlapping"] == []
+
+
+def test_a_maximized_window_is_named_and_does_not_overlap():
+    out = hyprctl.layout_from(
+        [client("0x1", [0, 0], [100, 100], fullscreen=1),
+         client("0x2", [0, 0], [100, 100])],
+        MONITORS,
+    )
+    assert out["overlapping"] == []
+    assert out["windows"][0]["maximized"] is True
+    assert out["windows"][0]["fullscreen"] is False

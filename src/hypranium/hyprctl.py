@@ -1295,11 +1295,13 @@ def layout_from(clients: list[dict[str, Any]],
                 best, name = area, mname
         return name
 
+    groups = [set(str(x) for x in c.get("grouped") or ()) for c in clients]
     windows: list[dict[str, Any]] = []
     for c in clients:
         if not c.get("mapped", True):
             continue
         rect = window_rect(c)
+        state = _fullscreen_state(c.get("fullscreen"))
         windows.append({
             "address": c.get("address", ""),
             "class": c.get("class", ""),
@@ -1308,7 +1310,8 @@ def layout_from(clients: list[dict[str, Any]],
             "at": [rect[0], rect[1]],
             "size": [rect[2], rect[3]],
             "floating": bool(c.get("floating")),
-            "fullscreen": bool(c.get("fullscreen")),
+            "fullscreen": state == "fullscreen",
+            "maximized": state == "maximized",
             "monitor": monitor_of(rect),
             "off_screen": bool(rects) and not any(overlap(rect, mr) for _n, mr in rects),
         })
@@ -1316,9 +1319,11 @@ def layout_from(clients: list[dict[str, Any]],
     for i, a in enumerate(windows):
         ra = (a["at"][0], a["at"][1], a["size"][0], a["size"][1])
         for b in windows[i + 1:]:
-            # a fullscreen window covers its workspace by design, not by a
-            # layout mistake
-            if a["workspace"] != b["workspace"] or a["fullscreen"] or b["fullscreen"]:
+            # a fullscreen or maximized window covers its workspace by design,
+            # and tabs of one group share a rect, not by a layout mistake
+            if (a["workspace"] != b["workspace"] or a["fullscreen"] or b["fullscreen"]
+                    or a["maximized"] or b["maximized"]
+                    or any(a["address"] in g and b["address"] in g for g in groups)):
                 continue
             area = overlap(ra, (b["at"][0], b["at"][1], b["size"][0], b["size"][1]))
             if area:

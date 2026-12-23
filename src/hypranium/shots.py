@@ -447,9 +447,9 @@ def wait_changed(
 ) -> dict[str, Any]:
     """Wait until a region's pixels changed, comparing grim captures of the
     region (`args`, grim's own arguments) with the frame before. A change
-    must hold across two polls: a blinking caret changes one frame and is
-    back the next, a message that arrived stays. Never raises on a timeout:
-    returns what changed, or the largest change seen before it.
+    must hold across two polls: a blinking caret usually changes one frame
+    and is back the next, a message that arrived stays. Never raises on a
+    timeout: returns what changed, or the largest change seen before it.
 
     {changed, waited_seconds, polls, change (the landed delta), best (the
     strongest delta seen), detail}"""
@@ -457,8 +457,16 @@ def wait_changed(
     w, h, before = grab(args)
     started = clock()
     polls, best = 0, {"changed_bytes": 0}
+
+    def pause(seconds: float) -> None:
+        """Sleep, but never past the timeout: a poll longer than what is left
+        must not hold the call open for its whole length."""
+        left = timeout - (clock() - started)
+        if left > 0:
+            sleep(min(seconds, left))
+
     while clock() - started < timeout:
-        sleep(poll)
+        pause(poll)
         polls += 1
         w2, h2, now = grab(args)
         if (w2, h2) != (w, h):
@@ -470,7 +478,7 @@ def wait_changed(
             best = delta
         if not delta["changed_bytes"]:
             continue
-        sleep(poll)
+        pause(poll)
         polls += 1
         w3, h3, again = grab(args)
         if (w3, h3) == (w, h) and frame_delta(before, again, w, h)["changed_bytes"]:

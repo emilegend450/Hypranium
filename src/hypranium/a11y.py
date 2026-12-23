@@ -1753,7 +1753,9 @@ def confirm_button(
     bus: Bus, root: tuple[str, str], max_nodes: int = WALK_BUDGET
 ) -> tuple[str, str, str] | None:
     """(svc, path, name) of a chooser's confirm button, when exactly one
-    showing, enabled button is named like one (Open/Save/Select/...)."""
+    showing, enabled button is named like one (Open/Save/Select/...). None
+    when the walk was cut short: a second button may lie unread, and
+    pressing a guessed one could answer a destructive confirmation."""
     walk = _Walk(bus, root, max_nodes, fields=("role", "states", "name"))
     found = []
     for node in walk:
@@ -1764,7 +1766,7 @@ def confirm_button(
         name = walk.name(node)
         if name.strip().lower() in CONFIRM_NAMES:
             found.append((node[0], node[1], name))
-    return found[0] if len(found) == 1 else None
+    return found[0] if len(found) == 1 and not walk.truncated else None
 
 
 def parent_role(bus: Bus, svc: str, path: str) -> int:

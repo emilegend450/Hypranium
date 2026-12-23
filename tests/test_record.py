@@ -73,6 +73,7 @@ def test_start_and_stop_one_recording(monkeypatch):
     assert argv[0] == "/usr/bin/wf-recorder"
     assert argv[1:3] == ["-f", str(path)]
     assert argv[3:] == ["-g", "10,20 30x40"]
+    assert Path(str(path) + ".rec").read_text() == str(proc.pid)  # for a later cleanup
     with pytest.raises(record.RecordError, match="already recording"):
         record.start()
 
@@ -82,6 +83,7 @@ def test_start_and_stop_one_recording(monkeypatch):
     assert done["recording"] is False and done["path"] == str(path)
     assert done["bytes"] == 5 and done["seconds"] >= 0
     assert not Path(str(path) + ".log").exists()  # a clean recording keeps no log
+    assert not Path(str(path) + ".rec").exists()
     assert record.last_recording() == path
     assert record.stop()["recording"] is False  # nothing recording is not an error
 
@@ -121,6 +123,26 @@ def test_stopping_with_nothing_written_reports_the_log(monkeypatch):
     Path(str(out["path"]) + ".log").write_text("failed to connect to compositor\n")
     with pytest.raises(record.RecordError, match="failed to connect"):
         record.stop()
+
+
+def test_a_recorder_orphaned_by_a_dead_server_is_cleaned_up(tmp_path, monkeypatch):
+    # a SIGKILLed server cannot run its shutdown hook: the next start finds
+    # the marker and stops a recorder that is still the one it names
+    runtime = tmp_path / "rec"
+    runtime.mkdir()
+    (runtime / "rec-1.mp4.rec").write_text("4242")
+    (runtime / "rec-2.mp4.rec").write_text("4243")
+    (runtime / "rec-3.mp4.rec").write_text("not-a-pid")
+    proc_root = tmp_path / "proc"
+    (proc_root / "4242").mkdir(parents=True)
+    (proc_root / "4242" / "cmdline").write_bytes(b"wf-recorder\0-f\0/tmp/rec/rec-1.mp4\0")
+    (proc_root / "4243").mkdir()
+    (proc_root / "4243" / "cmdline").write_bytes(b"firefox\0")  # the pid was reused
+    killed = []
+    monkeypatch.setattr(record.os, "kill", lambda pid, sig: killed.append((pid, sig)))
+    assert record._clean_orphans(runtime, proc_root) == [4242]
+    assert killed == [(4242, signal.SIGINT)]
+    assert list(runtime.glob("*.rec")) == []
 
 
 def test_a_recorder_that_ignores_sigint_is_killed(monkeypatch):
@@ -164,6 +186,39 @@ def test_the_recorder_is_stopped_at_shutdown(monkeypatch):
     Path(out["path"]).write_bytes(b"x")
     registered[0]()  # what the kill switch runs
     assert record._running is None and proc.signals == [signal.SIGINT]
+
+
+def test_screen_record_refuses_while_the_session_is_locked(monkeypatch):
+    # a lock's credential prompt (or the window behind it) must not be
+    # recorded to disk, as screenshot refuses window captures while locked
+    from hypranium import server as srv
+
+    monkeypatch.setattr(srv.trust, "session_locked", lambda: "hyprlock")
+    started = []
+    monkeypatch.setattr(srv.record, "start", lambda **kw: started.append(kw))
+    with pytest.raises(srv.trust.TrustError, match="locked"):
+        srv.screen_record("start")
+    assert started == []
+
+
+def test_screen_record_guards_a_window_target(monkeypatch):
+    from hypranium import server as srv
+
+    monkeypatch.setattr(srv.trust, "session_locked", lambda: None)
+    client = {"address": "0xa", "class": "hyprpolkitagent", "at": [0, 0], "size": [10, 10],
+              "workspace": {"id": 1}}
+    monkeypatch.setattr(srv, "_resolve_window", lambda window: client)
+    guarded = []
+    monkeypatch.setattr(srv.trust, "guard_client", lambda c: guarded.append("confine"))
+
+    def auth(c, allow_auth):
+        guarded.append("auth")
+        raise srv.trust.TrustError("an authentication dialog")
+
+    monkeypatch.setattr(srv.trust, "guard_auth_client", auth)
+    with pytest.raises(srv.trust.TrustError, match="authentication dialog"):
+        srv.screen_record("start", target="window", window="0xa")
+    assert guarded == ["confine", "auth"]
 
 
 # --- frame_diff helpers --------------------------------------------------------
@@ -321,6 +376,14 @@ def test_a_real_ffmpeg_run_with_separators_in_the_out_dir(tmp_path):
     assert Path(report["sheet"]).is_file()
     assert (out / "motion.txt").is_file()
     assert report["motion"]["peak"] > 0  # testsrc moves
+
+
+@pytest.mark.parametrize("cols, rows", [(0, 3), (3, 0), (9, 1), (1, 9)])
+def test_the_sheet_is_bounded_in_both_dimensions(tmp_path, cols, rows):
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video")
+    with pytest.raises(ValueError, match="1 to 8"):
+        record.frame_diff(str(video), cols=cols, rows=rows)
 
 
 def test_frame_diff_needs_a_video(monkeypatch):

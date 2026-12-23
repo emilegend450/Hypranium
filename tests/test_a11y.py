@@ -1872,3 +1872,10 @@ def test_a_hidden_or_disabled_confirm_button_is_not_pressed():
 def test_two_confirm_like_buttons_are_ambiguous():
     bus = FakeBus(_chooser_nodes({24, 25}, extra_button="Save"))
     assert a11y.confirm_button(bus, ("svc", "/frame")) is None
+
+
+def test_a_truncated_walk_is_not_exactly_one_button():
+    # a second confirm button may lie past the read budget: pressing the one
+    # found on a guess could answer a destructive confirmation
+    bus = FakeBus(_chooser_nodes({24, 25}, extra_button="Save"))
+    assert a11y.confirm_button(bus, ("svc", "/frame"), max_nodes=2) is None

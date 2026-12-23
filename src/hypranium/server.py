@@ -612,6 +612,19 @@ def screen_record(
     with frame_diff."""
     if action == "start":
         safety.touch("screen_record:start")
+        # a recording of the lock screen, or of a window behind it, keeps
+        # what the lock hides (screenshot refuses window captures for the
+        # same reason); a recording is worse: it is written to disk
+        locker = trust.session_locked()
+        if locker is not None:
+            raise trust.TrustError(
+                f"the session is locked ({locker}): a recording would capture the lock "
+                "screen, or what it hides, and keep it. Unlock the session first."
+            )
+        if window:
+            client = _resolve_window(window)
+            trust.guard_client(client)  # confinement (the agent's workspaces under the guarantee)
+            trust.guard_auth_client(client, False)  # never record an authentication dialog
         return record.start(path=path, target=target, region=region, window=window)
     if action == "stop":
         safety.touch("screen_record:stop")
@@ -3118,22 +3131,29 @@ def _blocking_modal(bus: a11y.Bus, node: tuple[str, str]) -> dict[str, Any] | No
     return a11y.modal_dialog(bus, a11y.app_root(bus, node), node)
 
 
-def _chooser_modal(bus: a11y.Bus, client: dict[str, Any]) -> dict[str, Any] | None:
-    """The modal dialog open in the chooser now, if it can be read."""
+def _chooser_modal(bus: a11y.Bus,
+                   client: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    """The modal dialog open in the chooser now (None when none), and why it
+    could not be read ("" when it was). An unreadable chooser is not one
+    without a dialog: nothing may be pressed on that guess."""
     try:
-        return _blocking_modal(bus, _chooser_frame(bus, client))
-    except a11y.A11yError:
-        return None
+        return _blocking_modal(bus, _chooser_frame(bus, client)), ""
+    except a11y.A11yError as exc:
+        return None, str(exc)
 
 
 @journal.journaled("act")
+@_acting
 def file_picker(
     path: str, window: str = "", must_exist: bool = True, timeout: float = 5.0
 ) -> dict[str, Any]:
     """Fill an open file chooser with `path` and confirm it through
     accessibility: set its location field (ctrl+L shows it when hidden),
-    press Return, then press its one confirm button (Open/Save/Select) if it
-    is still open. `window`: the chooser's address (default: find it);
+    press Return only when that field has the keyboard focus, then press its
+    one confirm button (Open/Save/Select) if it is still open. Return is
+    never sent to an XWayland chooser (Hyprland would deliver it to the
+    focused window, the human's). `window`: the chooser's address (default:
+    find it);
     `must_exist` (default) refuses a path that is not there, pass false for a
     save dialog. A follow-up dialog - "replace file?" above all - is NEVER
     answered: it is reported for you to decide. Returns {chooser_open,
@@ -3148,14 +3168,25 @@ def file_picker(
         raise ValueError(f"{path} does not exist; for a save dialog pass must_exist=false")
     timeout = min(max(float(timeout), 1.0), 30.0)
     safety.touch("file_picker")
+    trust.guard_seat()
 
     client = _chooser_window(window)
     addr, cls = client["address"], client.get("class", "the chooser")
     trust.guard_client(client)
+    trust.guard_auth_client(client, False)  # never drive an authentication dialog
     trust.guard_session_lock(True, False)
     bus = a11y.connect()
     frame = _chooser_frame(bus, client)
-    open_modal = _blocking_modal(bus, frame)
+    if not a11y.is_file_chooser(bus, *frame):
+        # a portal's window is not necessarily a chooser (its colour picker has
+        # a text field too), and pressing a confirm button in one is an action
+        raise ValueError(
+            f"{cls} does not report itself as a file chooser, so nothing was typed: pass "
+            "window= only for a real chooser, or fill its field with "
+            f"{_name('click_ui')}(text=...)")
+    open_modal, unreadable = _chooser_modal(bus, client)
+    if unreadable:
+        raise a11y.A11yError(f"the chooser could not be read ({unreadable}), so nothing ran")
     if open_modal is not None:
         raise ValueError(
             f"{cls} already shows a modal dialog {open_modal['name']!r}: answer it first. "
@@ -3203,12 +3234,29 @@ def file_picker(
              else f"the field reads {len(after)} characters, not the typed path")
 
     seat = _seat_now()
-    layout = hyprctl.active_layout()
-    kmap = keymap.for_layout(*layout)
-    chords = _layout_chords("key", "", "Return", kmap, layout, bg.refuse)
-    with _dialog_scope(client):
-        _send_chords(chords, addr)
-    time.sleep(_CHOOSER_SETTLE)
+    pressed, skipped = "", ""
+    focused = a11y.is_focused(bus, field[0], field[1])
+    if not focused:
+        # Return acts on the focused control, not on the field set above. A
+        # field may take focus only if that cannot present the window.
+        why = _focus_refusal(bus, field[0], client)
+        if why is None:
+            a11y.grab_focus(bus, field[0], field[1])
+            focused = a11y.is_focused(bus, field[0], field[1])
+    if focused and client.get("xwayland"):
+        raise trust.TrustError(
+            _xwayland_keys(cls) + ", so the Return after the path could land in the "
+            "human's window; press the chooser's confirm button yourself")
+    if focused:
+        layout = hyprctl.active_layout()
+        kmap = keymap.for_layout(*layout)
+        chords = _layout_chords("key", "", "Return", kmap, layout, bg.refuse)
+        with _dialog_scope(client):
+            _send_chords(chords, addr)
+        time.sleep(_CHOOSER_SETTLE)
+    else:
+        skipped = ("; Return was not pressed: the location field does not have the "
+                   "chooser's keyboard focus, so it could have acted on another control")
 
     def follow_up(modal: dict[str, Any]) -> dict[str, Any]:
         # never answered: a "replace file?" would destroy the file it names
@@ -3217,10 +3265,14 @@ def file_picker(
                 "detail": "a follow-up dialog opened (often 'replace file?'). It was "
                           "NOT answered: read it and decide, or choose another name"}
 
-    modal = _chooser_modal(bus, client)
+    modal, unreadable = _chooser_modal(bus, client)
+    if unreadable:
+        return {"chooser_open": True, "accepted": False, "path": path, "window": addr,
+                "detail": f"the chooser could not be read back ({unreadable}), so nothing "
+                          "more was pressed; a follow-up dialog is never answered by "
+                          "hypranium"}
     if modal is not None:  # Return can open one already: do not press anything else
         return follow_up(modal)
-    pressed = ""
     if _window_now(addr) is not None:
         button = a11y.confirm_button(bus, _chooser_frame(bus, client))
         if button is not None and a11y.do_action(bus, button[0], button[1]):
@@ -3235,14 +3287,21 @@ def file_picker(
             return {"chooser_open": False, "accepted": True, "path": path, "window": addr,
                     "typed": typed,
                     "detail": f"{shown}set the location field to the path{pressed} and the "
-                              f"chooser closed; check the app shows the file{warning}"}
-        modal = _chooser_modal(bus, client)
+                              f"chooser closed{skipped}; check the app shows the "
+                              f"file{warning}"}
+        modal, unreadable = _chooser_modal(bus, client)
+        if unreadable:
+            return {"chooser_open": True, "accepted": False, "path": path, "window": addr,
+                    "detail": f"the chooser could not be read back ({unreadable}), so "
+                              "nothing more was pressed; a follow-up dialog is never "
+                              "answered by hypranium"}
         if modal is not None:
             return follow_up(modal)
     return {"chooser_open": True, "accepted": False, "path": path, "window": addr,
             "typed": typed,
             "detail": "the chooser is still open after the path was entered; it may show "
-                      "an error, or need its confirm button pressed (read it with ui_tree)"}
+                      "an error, or need its confirm button pressed (read it with "
+                      f"ui_tree){skipped}"}
 
 
 def _window_now(address: str) -> dict[str, Any] | None:

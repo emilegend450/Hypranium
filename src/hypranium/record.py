@@ -98,6 +98,35 @@ class Recorder:
         return out
 
 
+def _marker(path: Path) -> Path:
+    """Where a recording's recorder pid is kept while it runs: the shutdown
+    hook removes it, a SIGKILLed server leaves it for the next start."""
+    return path.with_name(path.name + ".rec")
+
+
+def _clean_orphans(directory: Path, proc_root: Path = Path("/proc")) -> list[int]:
+    """Recorders left running by a server that died without its shutdown path
+    (SIGKILL). A marker next to the recording names the pid, and it is only
+    signalled when its command line still names that recording, so a reused
+    pid is never killed. SIGINT makes wf-recorder finalise the file. Returns
+    the pids signalled."""
+    signalled = []
+    for marker in sorted(directory.glob("*.rec")):
+        try:
+            pid = int(marker.read_text().strip())
+            cmdline = (proc_root / str(pid) / "cmdline").read_bytes()
+        except (OSError, ValueError):
+            marker.unlink(missing_ok=True)
+            continue
+        name = marker.name.removesuffix(".rec").encode()
+        if b"wf-recorder" in cmdline and name in cmdline:
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGINT)
+                signalled.append(pid)
+        marker.unlink(missing_ok=True)
+    return signalled
+
+
 def _log_tail(path: Path, lines: int = 4) -> str:
     try:
         text = path.read_text(errors="replace")
@@ -169,6 +198,7 @@ def start(path: str = "", target: str = "screen", region: str = "",
         return {"dry_run": True, "recording": False, "path": str(out), "target": what,
                 "detail": f"would record {what} to {out} with wf-recorder {' '.join(args)}"}
     out.parent.mkdir(parents=True, exist_ok=True)
+    _clean_orphans(out.parent)  # a server killed with SIGKILL left its recorder running
     log = out.with_name(out.name + ".log")
     fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
@@ -179,6 +209,8 @@ def start(path: str = "", target: str = "screen", region: str = "",
     finally:
         os.close(fd)  # the child keeps its own copy
     _running = Recorder(proc, out, log, what)
+    with contextlib.suppress(OSError):
+        _marker(out).write_text(str(proc.pid))
     safety.on_shutdown(_stop_quietly)  # a dead server must not leave it recording
     return {"recording": True, "path": str(out), "pid": proc.pid, "target": what,
             "detail": "recording; call screen_record action='stop' to finish the file"}
@@ -194,6 +226,8 @@ def stop(timeout: float = 10.0) -> dict[str, Any]:
     rec, _running = _running, None
     out = rec.stop(timeout)
     _last = rec.path
+    with contextlib.suppress(OSError):
+        _marker(rec.path).unlink(missing_ok=True)
     return out
 
 
@@ -359,14 +393,14 @@ def frame_diff(video: str = "", cols: int = 4, rows: int = 3,
     if not src.is_file():
         raise RecordError(f"{src} is not a file")
     src = src.resolve()  # the motion pass runs in the out dir, so -i must not be relative
+    if not (1 <= cols <= 8 and 1 <= rows <= 8):
+        raise ValueError(f"{cols}x{rows} tiles: cols and rows are each 1 to 8")
+    if from_frame is not None and to_frame is not None and to_frame < from_frame:
+        raise ValueError(f"to_frame {to_frame} is before from_frame {from_frame}")
     for exe in ("ffmpeg", "ffprobe"):
         if shutil.which(exe) is None:
             raise RecordError(f"{exe} not found: reading a recording needs ffmpeg "
                               "(install ffmpeg)")
-    if cols < 1 or rows < 1 or cols * rows > 100:
-        raise ValueError(f"{cols}x{rows} tiles: cols and rows are 1 or more, up to 100 tiles")
-    if from_frame is not None and to_frame is not None and to_frame < from_frame:
-        raise ValueError(f"to_frame {to_frame} is before from_frame {from_frame}")
     info = probe(src)
     if not info["frames"]:
         raise RecordError(f"ffprobe reads no video frames in {src}")

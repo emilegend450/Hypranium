@@ -200,3 +200,12 @@ def test_no_region_waits_on_the_focused_monitor(monkeypatch):
 def test_bad_waits_are_refused(kwargs):
     with pytest.raises(ValueError):
         srv.region_changed(**kwargs)
+
+
+def test_the_wait_never_sleeps_past_its_timeout():
+    clock = Clock()
+    grab = frames((W, H, BLACK), (W, H, with_pixel(0, 0)), (W, H, with_pixel(0, 0)))
+    out = shots.wait_changed(["args"], timeout=0.5, poll=5, grab=grab,
+                             sleep=clock.sleep, clock=clock)
+    assert out["changed"] is True
+    assert clock.now == pytest.approx(0.5)  # the sleeps are clamped, not 5 + 5

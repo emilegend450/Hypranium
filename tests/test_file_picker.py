@@ -20,7 +20,9 @@ def chooser(monkeypatch):
     s = {"clients": [dict(CLIENT)], "fields": [("svc", "/location", 61)],
          "showing": [("svc", "/location", 61)], "modal": None,
          "confirm": ("svc", "/open", "Open"), "set": [], "shortcuts": [], "actions": [],
-         "texts": {}, "clock": 0.0, "closes": True}
+         "texts": {}, "clock": 0.0, "closes": True, "is_chooser": True,
+         "focused": True, "focus_refusal": None, "grabbed": [], "xwayland": False,
+         "modal_unreadable_after": None}
     monkeypatch.setattr(srv.safety, "touch", lambda *a: None)
     monkeypatch.setattr(srv.time, "monotonic", lambda: s["clock"])
 
@@ -29,16 +31,40 @@ def chooser(monkeypatch):
 
     monkeypatch.setattr(srv.time, "sleep", sleep)
     monkeypatch.setattr(srv.trust, "guard_client", lambda c: None)
+    monkeypatch.setattr(srv.trust, "guard_seat", lambda: None)
     monkeypatch.setattr(srv.trust, "guard_session_lock", lambda *a: None)
     monkeypatch.setattr(srv.hyprctl, "active_layout", lambda: ("us", "", ""))
+    def chooser_client():
+        return {**CLIENT, "xwayland": s["xwayland"]}
+
     monkeypatch.setattr(srv.hyprctl, "query", lambda what: (
-        s["clients"] if what == "clients" else [{"name": "eDP-1", "focused": True}]))
-    monkeypatch.setattr(srv, "_resolve_window", lambda w="": dict(CLIENT))
+        [chooser_client() for _ in s["clients"]] if what == "clients"
+        else [{"name": "eDP-1", "focused": True}]))
+    monkeypatch.setattr(srv, "_resolve_window", lambda w="": chooser_client())
     monkeypatch.setattr(srv.a11y, "connect", lambda: object())
     monkeypatch.setattr(srv.a11y, "app_for_pid", lambda *a, **k: ("svc", "/root"))
     monkeypatch.setattr(srv.a11y, "window_frame", lambda *a, **k: ("svc", "/frame"))
-    monkeypatch.setattr(srv.a11y, "modal_dialog",
-                        lambda bus, root, target=None, max_nodes=1000: s["modal"])
+    monkeypatch.setattr(srv.a11y, "is_file_chooser", lambda bus, svc, path: s["is_chooser"])
+    monkeypatch.setattr(srv.a11y, "is_focused", lambda bus, svc, path: s["focused"])
+
+    def grab_focus(bus, svc, path):
+        s["grabbed"].append((svc, path))
+        s["focused"] = True
+        return True
+
+    monkeypatch.setattr(srv.a11y, "grab_focus", grab_focus)
+    monkeypatch.setattr(srv, "_focus_refusal", lambda bus, svc, client: s["focus_refusal"])
+    monkeypatch.setattr(srv.a11y, "app_root", lambda bus, node: ("svc", "/root"))
+    reads = {"n": 0}
+
+    def modal(bus, root, target=None):
+        reads["n"] += 1
+        limit = s["modal_unreadable_after"]
+        if limit is not None and reads["n"] > limit:
+            raise srv.a11y.A11yError("the accessibility bus died")
+        return s["modal"]
+
+    monkeypatch.setattr(srv.a11y, "modal_dialog", modal)
     monkeypatch.setattr(srv.a11y, "editable_fields", lambda *a: (list(s["fields"]), True))
     monkeypatch.setattr(srv, "_showing_fields", lambda bus, fields: list(s["showing"]))
     # after the key every field shows: that is what ctrl+L does
@@ -93,6 +119,56 @@ def test_a_replace_confirmation_is_reported_never_answered(chooser):
     assert out["follow_up_dialog"]["name"] == "Replace?"
     assert "NOT answered" in out["detail"]
     assert chooser["actions"] == []  # not even the chooser's own button was pressed
+
+
+def test_a_window_that_is_not_a_chooser_is_refused(chooser):
+    chooser["is_chooser"] = False
+    with pytest.raises(ValueError, match="does not report itself as a file chooser"):
+        srv.file_picker(PATH, must_exist=False)
+    assert chooser["set"] == []
+
+
+def test_an_authentication_dialog_is_refused(chooser, monkeypatch):
+    # file_picker types and presses a confirm button in whatever window it is
+    # given: an auth dialog must be refused as keyboard and ui_act refuse it
+    client = {**CLIENT, "class": "hyprpolkitagent"}
+    monkeypatch.setattr(srv, "_resolve_window", lambda w="": client)
+    with pytest.raises(trust.TrustError, match="authentication dialog"):
+        srv.file_picker(PATH, window="0xa", must_exist=False)
+    assert chooser["set"] == [] and chooser["actions"] == []
+
+
+def test_return_is_never_sent_to_an_xwayland_chooser(chooser):
+    chooser["xwayland"] = True
+    with pytest.raises(trust.TrustError, match="XWayland"):
+        srv.file_picker(PATH, must_exist=False)
+    assert chooser["shortcuts"] == []
+    assert chooser["actions"] == []  # it raised before pressing anything
+
+
+def test_return_waits_for_the_field_to_have_focus(chooser):
+    chooser["focused"] = False
+    out = srv.file_picker(PATH, must_exist=False)
+    assert chooser["grabbed"] == [("svc", "/location")]  # took it, allowed
+    assert chooser["shortcuts"] == [("", "Return")]
+    assert out["accepted"] is True
+
+
+def test_return_is_skipped_when_the_field_cannot_take_focus(chooser):
+    chooser["focused"] = False
+    chooser["focus_refusal"] = "GTK 4 does not let a field take focus"
+    out = srv.file_picker(PATH, must_exist=False)
+    assert chooser["grabbed"] == [] and chooser["shortcuts"] == []
+    assert "Return was not pressed" in out["detail"]
+    assert chooser["actions"] == [("svc", "/open")]  # the button is still pressed
+
+
+def test_an_unreadable_chooser_after_return_presses_nothing(chooser):
+    chooser["modal_unreadable_after"] = 1  # the read after Return fails
+    out = srv.file_picker(PATH, must_exist=False)
+    assert out["accepted"] is False
+    assert "could not be read back" in out["detail"]
+    assert chooser["actions"] == []
 
 
 def test_a_modal_already_open_is_refused(chooser):
@@ -152,3 +228,5 @@ def test_a_chooser_that_stays_open_is_reported(chooser):
     out = srv.file_picker(PATH, must_exist=False)
     assert out["chooser_open"] is True and out["accepted"] is False
     assert "still open" in out["detail"]
+
+
