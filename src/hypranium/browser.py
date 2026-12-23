@@ -291,11 +291,21 @@ class BrowserClient:
 # --- the relay Chrome starts --------------------------------------------
 
 
+# a client that stops reading must not stall the relay or the browser pipe:
+# a send blocks at most this long before that client is dropped
+SEND_TIMEOUT_S = 1.0
+
+
 class _Client:
-    def __init__(self, conn: socket.socket) -> None:
+    def __init__(self, conn: socket.socket, send_timeout: float = SEND_TIMEOUT_S) -> None:
         self.conn = conn
         self.lock = threading.Lock()
         self.alive = True
+        # SO_SNDTIMEO, not settimeout: a socket timeout would also time out this
+        # client's idle reads on the thread that serves it, closing a healthy one
+        secs = int(send_timeout)
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO,
+                        struct.pack("@ll", secs, int((send_timeout - secs) * 1e6)))
 
     def send(self, message: dict[str, Any]) -> None:
         line = json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
@@ -631,7 +641,8 @@ def status(*, home: Path | None = None, sock: Path | None = None) -> Status:
                 extension = extension or str(client.hello.get("extension", ""))
                 browser = browser or str(client.hello.get("browser", ""))
                 connected += 1
-        except BrowserUnavailable:
+        except (BrowserUnavailable, BrowserError, OSError, ValueError):
+            # a host that is half-dead is a status line, not a crash
             continue
     return Status(installed, launcher if launcher.exists() else None, extension, browser,
                   connected)

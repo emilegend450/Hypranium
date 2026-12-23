@@ -60,7 +60,8 @@ def _send_frame(conn: socket.socket, opcode: int, payload: bytes, fin: bool = Tr
     conn.sendall(bytes(header) + payload)
 
 
-def _handshake(conn: socket.socket, accept_ok: bool = True, status: str = "101") -> None:
+def _handshake(conn: socket.socket, accept_ok: bool = True, status: str = "101",
+               upgrade: str = "websocket", connection: str = "Upgrade") -> None:
     request = b""
     while b"\r\n\r\n" not in request:
         request += conn.recv(4096)
@@ -74,8 +75,12 @@ def _handshake(conn: socket.socket, accept_ok: bool = True, status: str = "101")
         hashlib.sha1((key + cdp._WS_GUID).encode()).digest()).decode()
     if not accept_ok:
         accept = "wrong"
-    conn.sendall((f"HTTP/1.1 {status} Switching Protocols\r\nUpgrade: websocket\r\n"
-                  f"Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").encode())
+    head = f"HTTP/1.1 {status} Switching Protocols\r\n"
+    if upgrade:
+        head += f"Upgrade: {upgrade}\r\n"
+    if connection:
+        head += f"Connection: {connection}\r\n"
+    conn.sendall((head + f"Sec-WebSocket-Accept: {accept}\r\n\r\n").encode())
 
 
 @contextlib.contextmanager
@@ -172,6 +177,101 @@ def test_a_refused_upgrade_is_refused():
 
     with _endpoint(play) as port, pytest.raises(cdp._Closed, match="handshake refused"):
         cdp.WebSocket("127.0.0.1", port, "/", _deadline())
+
+
+def test_a_handshake_without_the_upgrade_headers_is_refused():
+    for upgrade, connection in (("", "Upgrade"), ("websocket", "")):
+        def play(conn, upgrade=upgrade, connection=connection):
+            _handshake(conn, upgrade=upgrade, connection=connection)
+
+        with _endpoint(play) as port, pytest.raises(cdp._Closed, match="handshake answered"):
+            cdp.WebSocket("127.0.0.1", port, "/", _deadline())
+
+
+def test_a_masked_server_frame_is_refused():
+    def play(conn):
+        _handshake(conn)
+        key = b"\x01\x02\x03\x04"
+        payload = cdp._mask(b"hi", key)
+        conn.sendall(bytes([0x81, 0x80 | len(payload)]) + key + payload)
+
+    with _endpoint(play) as port:
+        ws = cdp.WebSocket("127.0.0.1", port, "/", _deadline())
+        try:
+            with pytest.raises(cdp._Closed, match="masked"):
+                ws.recv_message()
+        finally:
+            ws.close()
+
+
+def test_a_frame_with_reserved_bits_is_refused():
+    def play(conn):
+        _handshake(conn)
+        conn.sendall(bytes([0x80 | 0x40 | 0x1, 2]) + b"hi")  # RSV1 set
+
+    with _endpoint(play) as port:
+        ws = cdp.WebSocket("127.0.0.1", port, "/", _deadline())
+        try:
+            with pytest.raises(cdp._Closed, match="reserved bits"):
+                ws.recv_message()
+        finally:
+            ws.close()
+
+
+def test_an_oversized_frame_is_refused_before_its_payload():
+    def play(conn):
+        _handshake(conn)
+        conn.sendall(bytes([0x81, 127]) + (cdp.MESSAGE_MAX_BYTES + 1).to_bytes(8, "big"))
+
+    with _endpoint(play) as port:
+        ws = cdp.WebSocket("127.0.0.1", port, "/", _deadline())
+        try:
+            with pytest.raises(cdp._Closed, match="larger than"):
+                ws.recv_message()
+        finally:
+            ws.close()
+
+
+def test_a_continuation_without_a_start_is_refused():
+    def play(conn):
+        _handshake(conn)
+        conn.sendall(bytes([0x80, 2]) + b"hi")  # opcode 0, nothing to continue
+
+    with _endpoint(play) as port:
+        ws = cdp.WebSocket("127.0.0.1", port, "/", _deadline())
+        try:
+            with pytest.raises(cdp._Closed, match="continuation"):
+                ws.recv_message()
+        finally:
+            ws.close()
+
+
+def test_send_lengths_use_the_16_and_64_bit_forms():
+    markers = []
+
+    def play(conn):
+        _handshake(conn)
+        for _ in range(3):
+            _b0, b1 = _recv_exact(conn, 2)
+            marker = b1 & 0x7F
+            markers.append(marker)
+            if marker == 126:
+                n = int.from_bytes(_recv_exact(conn, 2), "big")
+            elif marker == 127:
+                n = int.from_bytes(_recv_exact(conn, 8), "big")
+            else:
+                n = marker
+            _recv_exact(conn, 4 + n)  # mask key and payload
+
+    with _endpoint(play) as port:
+        ws = cdp.WebSocket("127.0.0.1", port, "/", _deadline())
+        try:
+            ws.send_text("x" * 125)
+            ws.send_text("x" * 126)
+            ws.send_text("x" * 70000)
+        finally:
+            ws.close()
+    assert markers == [125, 126, 127]
 
 
 # --- discovery ----------------------------------------------------------------
@@ -342,6 +442,24 @@ def test_navigate_takes_http_urls_only():
     for bad in ("file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "about:blank"):
         with pytest.raises(cdp.CdpError, match="http or https"):
             cdp.check("navigate", 9222, url=bad)
+
+
+def test_zero_is_a_real_number_and_none_is_the_default():
+    assert cdp._number(0, "seconds", 2.0, 0.0, 30.0) == 0.0
+    assert cdp._number(None, "seconds", 2.0, 0.0, 30.0) == 2.0
+    with pytest.raises(cdp.CdpError, match="seconds"):
+        cdp._number(-1, "seconds", 2.0, 0.0, 30.0)
+
+
+def test_check_refuses_what_run_would():
+    # a dry run rehearses through check: it must see the same refusals
+    with pytest.raises(cdp.CdpError, match="only talks to this machine"):
+        cdp.check("targets", 9222, host="evil.com")
+    with pytest.raises(cdp.CdpError, match="timeout"):
+        cdp.check("targets", 9222, timeout=999)
+    with pytest.raises(cdp.CdpError, match="seconds"):
+        cdp.check("targets", 9222, seconds=99)
+    assert cdp.check("targets", 9222) == ("127.0.0.1", "127.0.0.1", 10.0, 2.0)
 
 
 def test_the_port_and_action_are_validated():

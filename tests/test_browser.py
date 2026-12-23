@@ -699,3 +699,69 @@ def test_hosts_starting_together_take_distinct_slots(tmp_path):
         ext.close()
     for finished in done:
         assert finished.wait(5)
+
+
+# --- the relay, status and the tool lock -----------------------------------------
+
+
+def test_a_client_that_stops_reading_cannot_stall_the_relay():
+    # nobody reads `other`: a send must give up on its own timeout instead of
+    # blocking the thread that reads the browser pipe
+    host, other = socket.socketpair()
+    client = browser._Client(host, send_timeout=0.1)
+    big = {"event": "x", "data": "y" * 65536}
+    started = time.monotonic()
+    for _ in range(100):
+        client.send(big)
+        if not client.alive:
+            break
+    assert time.monotonic() - started < 2
+    assert not client.alive
+    other.close()
+    host.close()
+
+
+def test_status_survives_a_host_that_says_garbage(tmp_path):
+    path = tmp_path / "browser.sock"
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(path))
+    server.listen(1)
+
+    def serve():
+        conn, _ = server.accept()
+        with conn:
+            conn.sendall(b"not json\n")
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        found = browser.status(home=tmp_path, sock=path)
+        assert found.connected == 0 and found.extension == ""
+    finally:
+        server.close()
+        thread.join(5)
+
+
+def test_a_console_listen_lets_other_calls_run(monkeypatch):
+    from hypranium import server as srv
+
+    wrapped = srv._one_at_a_time(srv.browser_eval, yields=True, name="browser_eval")
+    got: list[bool] = []
+
+    def try_lock():
+        if srv._TOOL_LOCK.acquire(timeout=0.3):
+            got.append(True)
+            srv._TOOL_LOCK.release()
+
+    def fake_run(action, port, **kw):
+        t = threading.Thread(target=try_lock)
+        t.start()
+        t.join(2)
+        return {}
+
+    monkeypatch.setattr(srv.cdp, "run", fake_run)
+    wrapped("console", 9222)
+    assert got == [True]  # the listen released the tool lock
+    got.clear()
+    wrapped("evaluate", 9222, expression="1")  # a quick action keeps it
+    assert got == []

@@ -5185,8 +5185,8 @@ def browser_eval(
     target: str = "",
     expression: str = "",
     url: str = "",
-    seconds: float = 0,
-    timeout: float = 0,
+    seconds: float | None = None,
+    timeout: float | None = None,
 ) -> list[Any] | dict[str, Any] | str:
     """Read and steer a Chrome page through its DevTools port (CDP), for a
     browser started with `--remote-debugging-port=PORT` and its own
@@ -5230,13 +5230,21 @@ def browser_eval(
         # the same argument refusals the real call makes (cdp.check), before
         # the plan: a rehearsal that says yes to a call that can never run
         # proves nothing
-        cdp.check(action, port, expression=expression, url=url)
+        cdp.check(action, port, host=host, expression=expression, url=url,
+                  timeout=timeout, seconds=seconds)
         what = {"evaluate": f"run {len(expression)} characters of JavaScript in the page",
                 "navigate": f"navigate the page to {url}"}.get(action)
         if what:
             return f"{_DRY} {what}"
-    out = cdp.run(action, port, host=host, target=target, expression=expression,
-                  url=url, seconds=seconds, timeout=timeout)
+    call = functools.partial(cdp.run, action, port, host=host, target=target,
+                             expression=expression, url=url, seconds=seconds,
+                             timeout=timeout)
+    if action == "console":
+        # the listen can last 30 s: other tool calls run while it blocks
+        with _lock_released():
+            out = call()
+    else:
+        out = call()
     if action != "screenshot":
         return out
     png = out.pop("png")
@@ -6369,6 +6377,8 @@ _OBSERVE_TOOLS = (desktop, window_layout, screenshot, zoom, region_changed, fram
 # read-only mode only their observation actions are offered, so there they
 # register as read-only (the tools refuse the acting actions themselves).
 _MIXED_TOOLS = (browser_act, browser_eval)
+# tools that may let other calls run while they block: a console listen
+_YIELDING_TOOLS = (browser_eval,)
 if READONLY:
     for _observe_tool in (*_OBSERVE_TOOLS, *_MIXED_TOOLS):
         _observe_tool.__doc__ = _READONLY_DOCS.get(
@@ -6582,7 +6592,8 @@ def build_app() -> Any:
             name = mixed_tool.__name__
             app_.tool(name=name, annotations=ToolAnnotations(
                 title=_TITLES[name], readOnlyHint=True, openWorldHint=False
-            ), structured_output=False)(_one_at_a_time(mixed_tool, name=name))
+            ), structured_output=False)(
+                _one_at_a_time(mixed_tool, yields=mixed_tool in _YIELDING_TOOLS, name=name))
     else:
         acting = [pointer, keyboard, click_ui, window_act, workspace_act, launch, use_bind,
                   sequence, desktop_resize, browser_act, browser_eval, screen_record,
@@ -6595,7 +6606,8 @@ def build_app() -> Any:
             app_.tool(name=tool_name, annotations=ToolAnnotations(
                 title=_TITLES[name], readOnlyHint=False, destructiveHint=True
             ), structured_output=False)(
-                _one_at_a_time(acting_tool, state="controlling", name=tool_name))
+                _one_at_a_time(acting_tool, yields=acting_tool in _YIELDING_TOOLS,
+                               state="controlling", name=tool_name))
     return app_
 
 

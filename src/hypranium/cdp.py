@@ -143,6 +143,11 @@ class WebSocket:
             hashlib.sha1((key + _WS_GUID).encode("ascii")).digest()).decode("ascii")
         if headers.get("sec-websocket-accept") != expected:
             raise _Closed("handshake answered with the wrong Sec-WebSocket-Accept")
+        # RFC 6455 4.1: the client MUST fail the connection on these too
+        if "websocket" not in headers.get("upgrade", "").lower():
+            raise _Closed("handshake answered without Upgrade: websocket")
+        if "upgrade" not in headers.get("connection", "").lower():
+            raise _Closed("handshake answered without Connection: Upgrade")
 
     # -- socket I/O, every wait bounded by self.deadline --
     def _sendall(self, data: bytes) -> None:
@@ -200,6 +205,8 @@ class WebSocket:
             fin, opcode = b0 & 0x80, b0 & 0x0F
             if b0 & 0x70:
                 raise _Closed("peer set reserved bits without an extension")
+            if b1 & 0x80:
+                raise _Closed("the server masked a frame, which RFC 6455 forbids")
             n = b1 & 0x7F
             if n == 126:
                 n = int.from_bytes(self._recv_exact(2), "big")
@@ -644,15 +651,20 @@ def _navigate(s: _Session, url: str, deadline: float, timeout: float) -> dict:
 
 
 def _number(value: Any, name: str, default: float, low: float, high: float) -> float:
-    raw = default if value in (None, 0) else value
+    # None means "not given"; 0 is a value the caller may really want (seconds=0
+    # listens not at all), so it is never folded into the default
+    raw = default if value is None else value
     if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not low <= raw <= high:
         raise CdpError(f"{name} must be a number from {low:g} to {high:g}")
     return float(raw)
 
 
-def check(action: str, port: int, *, expression: str = "", url: str = "") -> None:
+def check(action: str, port: int, *, host: str = "", expression: str = "",
+          url: str = "", timeout: float | None = None,
+          seconds: float | None = None) -> tuple[str, str, float, float]:
     """The argument checks run() and a dry run share: a rehearsal must
-    refuse exactly what the real call refuses."""
+    refuse exactly what the real call refuses. Returns what run() then uses:
+    (host name, dial address, timeout, console seconds)."""
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         raise CdpError("port must be the integer given to --remote-debugging-port")
     if action not in ACTIONS:
@@ -667,18 +679,20 @@ def check(action: str, port: int, *, expression: str = "", url: str = "") -> Non
         parts = urllib.parse.urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.netloc:
             raise CdpError("navigate takes an http or https url only")
-
-
-def run(action: str, port: int, *, host: str = "127.0.0.1", target: str = "",
-        expression: str = "", url: str = "", seconds: float = 0.0,
-        timeout: float = 0.0) -> dict[str, Any]:
-    """One browser_eval action. `port` is the browser's
-    --remote-debugging-port. The screenshot action returns the PNG bytes
-    under "png"; every other action returns JSON-able values."""
-    check(action, port, expression=expression, url=url)
     name, addr = _host(host)
     wait = _number(timeout, "timeout", TIMEOUT_DEFAULT_S, 0.5, TIMEOUT_MAX_S)
     listen = _number(seconds, "seconds", CONSOLE_DEFAULT_S, 0.0, CONSOLE_MAX_S)
+    return name, addr, wait, listen
+
+
+def run(action: str, port: int, *, host: str = "127.0.0.1", target: str = "",
+        expression: str = "", url: str = "", seconds: float | None = None,
+        timeout: float | None = None) -> dict[str, Any]:
+    """One browser_eval action. `port` is the browser's
+    --remote-debugging-port. The screenshot action returns the PNG bytes
+    under "png"; every other action returns JSON-able values."""
+    name, addr, wait, listen = check(action, port, host=host, expression=expression,
+                                    url=url, timeout=timeout, seconds=seconds)
     deadline = time.monotonic() + wait
     holder = owner(port)  # who listens, reported with the targets, never guessed at
     try:
