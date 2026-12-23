@@ -875,3 +875,31 @@ def test_shutdown_hooks_register_once(tmp_path, monkeypatch, spawned):
     first.stop()  # the desktop is gone but the module still holds it
     session.ensure_nested()  # a second start registers nothing new
     assert registered.count(session.stop_nested) == 2  # atexit + kill switch, once
+
+
+def test_hidden_mode_verifies_its_output_size(tmp_path, monkeypatch, spawned):
+    # an output created after the config was parsed may keep its own default
+    # mode: a monitor rule that did not apply must not pass silently
+    from hypranium import hyprctl
+
+    monkeypatch.setattr(hyprctl, "query", lambda what: (
+        [{"name": "HEADLESS-1", "width": 1920, "height": 1080}] if what == "monitors" else []))
+    with pytest.raises(session.NestedError, match="1920x1080"):
+        session.NestedSession("nested").start()
+    assert list(tmp_path.glob(f"{session.NESTED_PREFIX}*")) == []  # torn down
+
+
+def test_a_failed_resize_says_the_desktop_is_gone(tmp_path, monkeypatch, spawned):
+    # fail-closed is kept, but the agent must learn that nothing will work
+    # any more, not only that the size did not take
+    desktop, _host = started(tmp_path, monkeypatch)
+    monkeypatch.setattr(session, "_nested_clients", lambda: [])
+    from hypranium import hyprctl
+
+    monkeypatch.setattr(hyprctl, "query",
+                        lambda what: [{"name": "HEADLESS-1", "width": 1280, "height": 720}])
+    with pytest.raises(session.NestedError, match="now gone") as exc:
+        desktop.resize(800, 600)
+    assert "refuse" in str(exc.value) and "restarted" in str(exc.value)
+    assert desktop.broken is True
+    assert desktop.runtime_dir is None  # the desktop was torn down

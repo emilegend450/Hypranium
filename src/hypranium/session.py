@@ -343,6 +343,8 @@ class NestedSession:
             self._wait_ready()
             self._enter_env()
             self._ensure_output()
+            if self.mode == "nested":  # the monitor rule must have applied to it
+                self._verify_output(self.width, self.height)
         except BaseException:
             self.stop()
             raise
@@ -573,14 +575,18 @@ class NestedSession:
             os.environ["WAYLAND_DISPLAY"] = self.wayland_display
             self._ensure_output()
             self._verify_output(width, height)
-        except BaseException:
+        except BaseException as exc:
             # The server keeps serving after this raises: restoring the host
             # environment here would point the next tool at the human's
             # desktop. Tear the desktop down, keep the process pinned to the
             # dead nested session (fail closed), and refuse everything.
             self.broken = True
             self.stop(keep_env=True)
-            raise
+            if not isinstance(exc, Exception):
+                raise
+            raise NestedError(
+                f"{exc}; the nested desktop is now gone and every tool will refuse "
+                "until the hypranium process is restarted") from exc
         return f"the nested desktop is now {width}x{height}"
 
     def _verify_output(self, width: int, height: int) -> None:
