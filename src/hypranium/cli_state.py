@@ -12,9 +12,12 @@ fails OPEN and is why this module exists.
 The state is keyed by the compositor instance, one file each: window
 addresses are heap pointers inside one Hyprland process, so anything
 remembered under another instance is never read, and a verb against
-another instance never overwrites this one's file. Losing the file is
-safe in the other direction too: every consumer degrades to "nothing
-remembered", which is more refusal, not less.
+another instance never overwrites this one's file. Losing the file
+degrades every consumer to "nothing remembered": more refusal for the
+marks and for `launched` confinement (nothing is marked, nothing is
+owned), but for the strict seat guard it means the next call has no
+baseline and cannot fire - the same state as a process's first action,
+not a reason to skip carrying it.
 
 Verbs overlap (a background `wait_for` beside a `launch`), so a save is a
 merge under a lock, not a rewrite: each process writes back only what it

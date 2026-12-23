@@ -328,6 +328,12 @@ def redacted_text(value: Any) -> bool:
 
 _RESULT_MAX = 240
 
+# Tools whose ok result is data read out of an app or page, not a record of
+# what they did: browser_eval's evaluate returns whatever the expression
+# produced - a password field's contents included - and it is never replayed
+# (NOT_REPLAYED), so the value has no journal use and must not land on disk.
+_NO_RESULT = frozenset({"browser_eval"})
+
 
 def _summarize(result: Any) -> str:
     """The head line of a tool result. Acting tools return a short string,
@@ -402,7 +408,7 @@ def record(
         entry["dry"] = True
     if error:
         entry["error"] = error[:_RESULT_MAX]
-    elif kind == "act":
+    elif kind == "act" and tool not in _NO_RESULT:
         # observation payloads are never recorded: the record of a
         # screenshot is that it happened, not what your screen showed
         entry["result"] = _summarize(result)

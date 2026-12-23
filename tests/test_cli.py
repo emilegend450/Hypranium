@@ -275,6 +275,7 @@ def test_a_verbs_beacon_is_not_removed_once_a_server_took_the_file(tmp_path, mon
 
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     monkeypatch.setattr(safety, "_armed", True)  # keep atexit/signal out of the test process
+    monkeypatch.setattr(safety, "_alive", lambda pid: pid == 4242)  # that server runs
     safety.init()
     beacon = safety.state_path()
     assert json.loads(beacon.read_text())["pid"] == cli.os.getpid()
@@ -283,7 +284,8 @@ def test_a_verbs_beacon_is_not_removed_once_a_server_took_the_file(tmp_path, mon
     assert json.loads(beacon.read_text())["pid"] == 4242
     safety.init()
     safety.shutdown()
-    assert not beacon.exists()
+    # the beacon is shared: it outlives us while the other server runs
+    assert json.loads(beacon.read_text())["pids"] == [4242]
 
 
 def test_stop_clears_stale_beacon(tmp_path, monkeypatch, capsys):
@@ -471,3 +473,17 @@ def test_browser_note_reports_the_optional_bridge(monkeypatch):
     monkeypatch.setattr(browser, "registered", lambda: True)
     ok, detail = cli._browser_note()
     assert ok and "browser status" in detail
+
+
+def test_stop_signals_every_server_sharing_the_beacon(tmp_path, monkeypatch, capsys):
+    # a nested server and a live one write the same host beacon: the kill
+    # switch must reach all of them, not only the last writer
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    d = tmp_path / "hypranium"
+    d.mkdir()
+    (d / "beacon.json").write_text(
+        json.dumps({"pid": 4242, "pids": [4242, 4343], "started": 1}))
+    killed = []
+    monkeypatch.setattr(cli.os, "kill", lambda pid, sig: killed.append((pid, sig)))
+    assert cli.stop() == 0
+    assert killed == [(4242, cli.signal.SIGTERM), (4343, cli.signal.SIGTERM)]

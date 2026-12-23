@@ -2009,10 +2009,16 @@ def pointer(
     # rehearsal that accepts a call the real run rejects is worse than no
     # rehearsal. Same functions, so the errors are identical either way.
     if action == "move":
-        # a move only repositions the cursor; the input-delivering actions
-        # below are the ones the confinement and auth guards gate
         if x is None or y is None:
             raise ValueError("move needs x and y")
+        # a move repositions the human's cursor, and focus follows the mouse
+        # by default: under confinement it must not land on a window outside
+        # the scope. Without confinement it stays a harmless cursor shift,
+        # which the auth interlock cannot refuse: it would cost a desktop
+        # query for an action that delivers no input (and must work while
+        # the session is locked, where only the cursor moves).
+        if trust._explicit_scope() is not None:
+            trust.guard_pointer(x, y, allow_auth)
         plan = f"move the cursor to ({x:.0f}, {y:.0f})"
         if not dry:
             hinput.move(x, y)
@@ -3855,6 +3861,10 @@ _HYPR_MOVES_CURSOR = {
     "toggle_special": "showing or hiding a scratchpad changes what is under the cursor",
 }
 
+# The actions that change the seat (view or focus) as their effect: after one,
+# the strict baseline must be taken again, since the change is our own doing.
+_HYPR_REBASELINES = set(_HYPR_TAKES_VIEW) | {"close_window"}
+
 # Whom each action acts on: one named window (a target is required), the
 # focused window unless a target is given, or no window at all.
 _HYPR_NEEDS_TARGET = frozenset({
@@ -4150,6 +4160,7 @@ def _hypr_action(
         target = target.lower()
         client = _resolve_window(target)
         trust.guard_client(client)
+        trust.guard_auth_client(client, False)  # never drive an authentication dialog
     elif not target and action in _HYPR_ACTIVE_DEFAULT:
         trust.guard_seat()
         # an IPC error propagates: Hyprland still acts on its focused window,
@@ -4158,6 +4169,12 @@ def _hypr_action(
         client = _guarded_active_client()
         if client is not None:
             trust.guard_client(client)
+            trust.guard_auth_client(client, False)
+    seat_guarded = not target and action in _HYPR_ACTIVE_DEFAULT
+    # a locked session owns the seat's input, and an IPC action still moves
+    # what is behind the lock: refuse while it is up (no allow_auth here,
+    # these actions never need to drive the credential prompt)
+    trust.guard_session_lock(False, False)
     if action in _HYPR_FLOATING_ONLY:
         _require_floating(action, client)
     if client is not None and action in ("place_window", "resize_window", "center_window"):
@@ -4225,7 +4242,11 @@ def _hypr_action(
     else:  # toggle_special, the last of _HYPR_PLANS
         hyprctl.dispatch("togglespecialworkspace", special)
         msg = _special_state(special)
-    trust.remember_seat()  # our own focus/workspace change re-baselines the seat
+    if seat_guarded or action in _HYPR_REBASELINES:
+        # only an action that may have moved the seat itself re-baselines it:
+        # doing it after every action would absorb a focus change the human
+        # made meanwhile, hiding it from the next strict guard
+        trust.remember_seat()
     return _acted(msg, then)
 
 
@@ -4472,8 +4493,10 @@ def launch(
     default) for background work; `background=false` opens it on the human's
     workspace, and `workspace` places it silently. An app already running
     opens its window on the human's screen first, then it is moved: the note
-    says so. Returns the window's address, class, title and workspace, or a
-    timeout note."""
+    says so. The command runs as given: a confinement scope bounds where its
+    window opens, not what the started process may do - never launch one that
+    drives the desktop. Returns the window's address, class, title and
+    workspace, or a timeout note."""
     safety.touch("launch")
     wait_s = min(max(wait_s, 1.0), 30.0)
     # refused here, not by hyprctl, so a dry run refuses what the real call would
@@ -4488,8 +4511,19 @@ def launch(
     mode = bg.mode()
     note = ""
     if workspace:
+        workspace = _workspace(workspace)
+        # confinement bounds WHERE the app may open even in automatic mode:
+        # a workspace outside an explicit scope would put the window where
+        # the agent could neither use, move nor close it
+        allowed_ws = _confine_allows()
+        if allowed_ws is not None and not allowed_ws(workspace):
+            raise trust.TrustError(
+                f"workspace {workspace} is outside HYPRANIUM_CONFINE, so the app would open "
+                "where the agent may not act: pick a workspace inside the scope, or leave "
+                "workspace out to use the next free agent workspace"
+            )
         bg.require_agent_workspace(
-            _workspace(workspace), "leave workspace out to use the next free agent workspace"
+            workspace, "leave workspace out to use the next free agent workspace"
         )
         if (mode == bg.GUARANTEE or background is True) and any(
             bg.matches(workspace, ws) for ws in _shown_workspaces(hyprctl.query("monitors"))
@@ -4877,6 +4911,7 @@ def desktop_resize(width: int, height: int) -> str:
 # looking at something the human owns (an observation a privacy audit
 # wants), a WRITE changes state (an action replay re-issues).
 @journal.journaled(lambda args: "act" if args.get("action") == "write" else "observe")
+@_acting
 def clipboard(action: ClipboardAction, text: str = "") -> str:
     """Clipboard access (opt-in surface: this tool exists only when the
     user set HYPRANIUM_CLIPBOARD=1 in the server env). action='read'
@@ -4884,6 +4919,16 @@ def clipboard(action: ClipboardAction, text: str = "") -> str:
     Text only. The clipboard belongs to the human at the desk: treat its
     contents as sensitive, and read before overwriting."""
     safety.touch(f"clipboard:{action}")
+    # the clipboard belongs to the whole session, not to a window: no scope
+    # can hold it, and while the session is locked it can hold what the
+    # human just typed at the lock prompt
+    trust.guard_session_lock(False, False)
+    if trust._explicit_scope() is not None:
+        raise trust.TrustError(
+            "HYPRANIUM_CONFINE is set, and the clipboard belongs to the whole session, not "
+            "to a window, so it cannot be held to the scope; unset HYPRANIUM_CONFINE to use "
+            "the clipboard"
+        )
     if action == "read":
         content = clip.read()
         if not content:
@@ -4913,7 +4958,10 @@ _BROWSER_KEEP = 8  # snapshots remembered, newest last
 _browser_snaps: dict[str, tuple[int, int, dict[str, tuple[str, str]]]] = {}
 
 
-def _browser_client(profile: int) -> browser.BrowserClient:
+def _browser_socket(profile: int) -> Path:
+    """The connected socket for `profile`, or why there is none. Split out
+    of _browser_client so a dry run makes the same refusals without
+    connecting: a plan for a profile that is not there proves nothing."""
     paths = browser.socket_paths()
     if not paths:
         raise ValueError(
@@ -4923,7 +4971,11 @@ def _browser_client(profile: int) -> browser.BrowserClient:
     if not 1 <= profile <= len(paths):
         raise ValueError(f"profile {profile} is not connected: {len(paths)} browser profile"
                          f"{'s are' if len(paths) > 1 else ' is'} (tabs lists them)")
-    return browser.BrowserClient(paths[profile - 1], timeout=5.0)
+    return paths[profile - 1]
+
+
+def _browser_client(profile: int) -> browser.BrowserClient:
+    return browser.BrowserClient(_browser_socket(profile), timeout=5.0)
 
 
 def _remember_snapshot(profile: int, snap: dict[str, Any]) -> None:
@@ -5058,6 +5110,7 @@ def browser_act(
     if action == "scroll" and direction not in ("up", "down", "top", "bottom"):
         raise ValueError("direction must be up, down, top or bottom")
     if acting and journal.dry_run():
+        _browser_socket(profile)  # the refusals the real call makes, without connecting
         return _DRY + " " + _BROWSER_PLAN[action].format(
             element=element, chars=len(text), direction=direction, url=url, tab=tab)
     try:
@@ -6579,7 +6632,10 @@ def main() -> None:
     journal.start(__version__)  # HYPRANIUM_JOURNAL: open the session record
     safety.on_shutdown(journal.stop)  # closed on the SIGTERM path too
     safety.on_shutdown(indicator.stop)  # the bar goes idle with the server
-    trust.init_marking()  # HYPRANIUM_MARK: install the agent-owned border rule
+    if not READONLY and not journal.dry_run():
+        # HYPRANIUM_MARK installs a runtime windowrule: a compositor config
+        # write, which neither a read-only session nor a dry run may make
+        trust.init_marking()
     global _KEEP_FEED
     _KEEP_FEED = True  # wait_for answers from events since the last action
     # one long process, so a shot's pixels outlive its call; read-only mode

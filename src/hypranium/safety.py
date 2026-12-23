@@ -51,10 +51,54 @@ def state_path() -> Path:
     return d / "beacon.json"
 
 
+def _beacon(path: Path) -> dict | None:
+    """The beacon's record, or None when it is missing or unreadable."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _alive(pid: int) -> bool:
+    """Whether a pid is running: signal 0, where PermissionError means
+    another user's process, which is alive. Best effort, like the Waybar
+    module's own check."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def _pids(data: dict) -> list[int]:
+    """Every pid the beacon names, `pid` first, deduped: several servers can
+    share one host runtime dir, and each must stay visible to the kill
+    switch. The first stays in `pid` for readers that only know that field."""
+    out: list[int] = []
+    for raw in (data.get("pid"), *(data.get("pids") or [])):
+        try:
+            pid = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if pid not in out:
+            out.append(pid)
+    return out
+
+
 def _write(payload: dict) -> None:
     if _state_path is None:
         return
     with _write_lock:
+        # another server (a nested one beside a live one) may own the beacon
+        # too: keep every owner, its pid first, so one server's exit or touch
+        # never makes another invisible to `hypranium stop`
+        owners = [p for p in _pids(_beacon(_state_path) or {}) if _alive(p)]
+        mine = int(payload.get("pid", 0))
+        if mine:
+            payload = {**payload, "pids": [mine, *(p for p in owners if p != mine)]}
         tmp = _state_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload))
         tmp.replace(_state_path)
@@ -122,12 +166,21 @@ def shutdown() -> None:
         with contextlib.suppress(Exception):
             _cleanups.pop()()
     if _state_path is not None:
-        # only our own beacon: a server started during a long verb (a launch
-        # waiting on its window) has overwritten the file with its pid, and
-        # removing that would leave the live server invisible and un-stoppable
-        with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
-            if int(json.loads(_state_path.read_text())["pid"]) == os.getpid():
-                _state_path.unlink(missing_ok=True)
+        # only our own pid leaves the beacon: another server sharing this
+        # runtime dir keeps it (and stays stoppable) after we go
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            data = _beacon(_state_path)
+            if data is not None:
+                left = [p for p in _pids(data) if p != os.getpid() and _alive(p)]
+                if int(data.get("pid") or 0) == os.getpid():
+                    if left:
+                        data.update(pid=left[0], pids=left)
+                        _state_path.write_text(json.dumps(data))
+                    else:
+                        _state_path.unlink(missing_ok=True)
+                elif os.getpid() in _pids(data):
+                    data.update(pids=left)
+                    _state_path.write_text(json.dumps(data))
         _state_path = None
 
 

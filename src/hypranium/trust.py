@@ -235,7 +235,10 @@ def _seat_at(x: float, y: float) -> tuple[list[dict[str, Any]], list[dict[str, A
         c
         for c in clients
         if c.get("mapped", True)
-        and hyprctl.workspace_ref(c.get("workspace")) in visible
+        # a pinned window is drawn on every workspace, whatever workspace
+        # record it keeps (its own may not be shown), so it takes a click
+        # wherever its rect reaches - the same rule _would_cover uses
+        and (c.get("pinned") or hyprctl.workspace_ref(c.get("workspace")) in visible)
         and _covers(c, x, y)
     ]
 

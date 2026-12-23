@@ -619,22 +619,37 @@ def stop() -> int:
             print("no active hypranium session (no beacon found)")
         return 0
     try:
-        pid = int(json.loads(path.read_text())["pid"])
+        data = json.loads(path.read_text())
+        pid = int(data["pid"])
     except (json.JSONDecodeError, TypeError, ValueError, KeyError, AttributeError):
         print(f"beacon at {path} is unreadable; run: pkill -f hypranium")
         return 1
+    # several servers can share one runtime dir (a nested one beside a live
+    # one): safety keeps every owner in `pids`, and the kill switch stops all
+    extra = [p for p in safety._pids(data) if p != pid] if isinstance(data, dict) else []
     try:
         os.kill(pid, signal.SIGTERM)
     except ProcessLookupError:
-        with contextlib.suppress(OSError):
-            path.unlink()
+        if not extra:
+            with contextlib.suppress(OSError):
+                path.unlink()
         print(f"hypranium pid {pid} was already gone; cleared the stale beacon")
-        return 0
     except PermissionError:
         print(f"not permitted to signal pid {pid}")
         return 1
-    print(f"stopped hypranium (pid {pid})")
-    return 0
+    else:
+        print(f"stopped hypranium (pid {pid})")
+    failed = 0
+    for other in extra:
+        try:
+            os.kill(other, signal.SIGTERM)
+            print(f"stopped hypranium (pid {other})")
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            print(f"not permitted to signal pid {other}")
+            failed = 1
+    return failed
 
 
 def _running_verb_pid() -> int | None:

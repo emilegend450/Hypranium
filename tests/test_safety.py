@@ -121,3 +121,20 @@ def test_shutdown_runs_registered_cleanups(tmp_path, monkeypatch):
     assert calls == ["released"]
     safety.shutdown()  # cleanups are drained: no double release
     assert calls == ["released"]
+
+
+def test_two_owners_share_the_beacon(tmp_path, monkeypatch):
+    # a nested server beside a live one: both stay in the beacon, and one
+    # exit never makes the other invisible
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(safety, "_armed", True)
+    monkeypatch.setattr(safety, "_alive", lambda pid: pid in (4242, os.getpid()))
+    path = safety.state_path()
+    path.write_text(json.dumps({"pid": 4242, "started": 1, "pids": [4242]}))
+    safety.init()
+    state = json.loads(path.read_text())
+    assert state["pid"] == os.getpid()
+    assert state["pids"] == [os.getpid(), 4242]
+    safety.shutdown()
+    state = json.loads(path.read_text())
+    assert state["pid"] == 4242 and state["pids"] == [4242]

@@ -73,6 +73,16 @@ def test_records_a_call(journal_file):
     assert "ms" in entry and "ts" in entry
 
 
+def test_a_browser_eval_result_is_not_recorded(journal_file):
+    # evaluate returns whatever the expression read (a password field too):
+    # the call is recorded, its value never
+    journal.record("browser_eval", "act", {"action": "evaluate"}, "ok", 1.0,
+                   result="the value of a password field")
+    (entry,) = entries(journal_file)
+    assert entry["tool"] == "browser_eval"
+    assert "result" not in entry
+
+
 def test_only_the_arguments_actually_passed(journal_file):
     # defaults are not recorded: the record should show what the agent
     # asked for, which is also what replay re-issues

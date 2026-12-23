@@ -159,9 +159,18 @@ def test_use_bind(dry, monkeypatch):
     assert dry == []
 
 
-def test_browser_act(dry):
+def test_browser_act(dry, monkeypatch):
+    monkeypatch.setattr(srv.browser, "socket_paths", lambda: ["/tmp/browser.sock"])
     assert plan(srv.browser_act("open", url="https://example.com")) == (
         "DRY RUN, nothing was delivered: would open https://example.com in a new tab")
+    assert dry == []
+
+
+def test_a_browser_dry_run_refuses_what_the_real_call_refuses(dry, monkeypatch):
+    # a plan for a call that can never connect proves nothing
+    monkeypatch.setattr(srv.browser, "socket_paths", lambda: [])
+    with pytest.raises(ValueError, match="no browser is connected"):
+        srv.browser_act("open", url="https://example.com")
     assert dry == []
 
 
@@ -233,6 +242,15 @@ def test_confinement_still_refuses(dry, monkeypatch):
     monkeypatch.setenv("HYPRANIUM_CONFINE", "class:firefox")
     with pytest.raises(trust.TrustError, match="confinement scope"):
         srv.pointer("click", x=10, y=10)
+
+
+def test_a_move_is_checked_too(dry, monkeypatch):
+    # focus follows the mouse by default, so a move can take the seat: it is
+    # guarded like the click it may become
+    monkeypatch.setenv("HYPRANIUM_CONFINE", "class:firefox")
+    with pytest.raises(trust.TrustError, match="confinement scope"):
+        srv.pointer("move", x=10, y=10)
+    assert dry == []
 
 
 def test_the_auth_guard_still_refuses(dry, monkeypatch):

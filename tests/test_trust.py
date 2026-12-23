@@ -124,6 +124,18 @@ def test_guard_pointer_includes_special_workspace_without_ids(monkeypatch):
         trust.guard_pointer(50, 50)
 
 
+def test_guard_pointer_counts_a_pinned_window_on_a_hidden_workspace(monkeypatch):
+    # Hyprland draws a pinned window on every workspace, but its record keeps
+    # the workspace it was pinned on: a click over it must still be guarded
+    monkeypatch.setenv("HYPRANIUM_CONFINE", "class:kitty")
+    monkeypatch.setenv("HYPRANIUM_AUTH_GUARD", "0")
+    windows = [{"address": "0xpin", "class": "firefox", "at": [0, 0], "size": [100, 100],
+                "workspace": {"id": 9}, "mapped": True, "pinned": True}]
+    _batch(monkeypatch, MON, windows)
+    with pytest.raises(trust.TrustError, match="outside the confinement"):
+        trust.guard_pointer(10, 10)
+
+
 def test_guard_pointer_coordinate_less_uses_cursor(monkeypatch):
     # a click with no x/y lands at the current cursor; the guard must
     # resolve and check THAT point, not skip

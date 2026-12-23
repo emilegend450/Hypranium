@@ -469,6 +469,7 @@ def test_browser_act_dry_run_plans_without_touching_the_browser(monkeypatch):
     from hypranium import server as srv
 
     monkeypatch.setattr(journal, "dry_run", lambda: True)
+    monkeypatch.setattr(srv.browser, "socket_paths", lambda: ["/tmp/browser.sock"])
     monkeypatch.setattr(srv, "_browser_client",
                         lambda profile: pytest.fail("the browser was touched in a dry run"))
     out = srv.browser_act("click", element="e1", snapshot="sn1")

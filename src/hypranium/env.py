@@ -10,10 +10,16 @@ import os
 
 
 def get(name: str, default: str = "") -> str:
-    """HYPRANIUM_<name>, or HYPRUSE_<name> when only the old one is set."""
+    """HYPRANIUM_<name>, or HYPRUSE_<name> when the new one is unset or empty.
+
+    An empty value counts as unset for the fallback only: a wrapper
+    exporting HYPRANIUM_CONFINE= must not silently disable a HYPRUSE_CONFINE
+    the user still relies on. An empty new value with no old one stays empty,
+    as it always read (the flags treat empty as off).
+    """
     value = os.environ.get(f"HYPRANIUM_{name}")
-    if value is None:
-        value = os.environ.get(f"HYPRUSE_{name}")
+    if not value:
+        value = os.environ.get(f"HYPRUSE_{name}", value)
     return default if value is None else value
 
 

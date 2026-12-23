@@ -83,3 +83,29 @@ def test_missing_binary(monkeypatch):
     monkeypatch.setattr(clipboard.shutil, "which", lambda name: None)
     with pytest.raises(clipboard.ClipboardError, match="install wl-clipboard"):
         clipboard.read()
+
+
+# --- the tool's trust wiring ----------------------------------------------------
+
+
+def test_the_tool_refuses_under_confinement(monkeypatch):
+    from hypranium import server as srv
+
+    monkeypatch.setenv("HYPRANIUM_CONFINE", "class:kitty")
+    read = []
+    monkeypatch.setattr(srv.clip, "read", lambda: read.append(1) or "a secret")
+    with pytest.raises(srv.trust.TrustError, match="HYPRANIUM_CONFINE"):
+        srv.clipboard("read")
+    assert read == []
+
+
+def test_the_tool_refuses_while_the_session_is_locked(monkeypatch):
+    from hypranium import server as srv
+
+    monkeypatch.delenv("HYPRANIUM_CONFINE", raising=False)
+    monkeypatch.setattr(srv.trust, "session_locked", lambda: "hyprlock")
+    read = []
+    monkeypatch.setattr(srv.clip, "read", lambda: read.append(1) or "a secret")
+    with pytest.raises(srv.trust.TrustError, match="locked"):
+        srv.clipboard("read")
+    assert read == []

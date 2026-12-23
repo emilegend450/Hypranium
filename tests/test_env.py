@@ -23,3 +23,19 @@ def test_unset_reads_the_default(monkeypatch):
     monkeypatch.delenv("HYPRUSE_MARK", raising=False)
     assert env.get("MARK", "x") == "x"
     assert env.flag("MARK") is False
+
+
+def test_an_empty_new_name_does_not_shadow_the_old_one(monkeypatch):
+    # a wrapper exporting HYPRANIUM_CONFINE= must not disable HYPRUSE_CONFINE
+    monkeypatch.setenv("HYPRANIUM_MARK", "")
+    monkeypatch.setenv("HYPRUSE_MARK", "1")
+    assert env.get("MARK") == "1"
+    assert env.flag("MARK") is True
+
+
+def test_an_empty_new_name_with_no_old_one_stays_empty(monkeypatch):
+    # the fallback is the only thing an empty value defers to
+    monkeypatch.setenv("HYPRANIUM_MARK", "")
+    monkeypatch.delenv("HYPRUSE_MARK", raising=False)
+    assert env.get("MARK") == ""
+    assert env.get("MARK", "x") == ""

@@ -632,3 +632,41 @@ def test_a_background_sequence_refuses_a_scratchpad_toggle(desk):
     out = srv.sequence([{"op": "hypr", "action": "toggle_special", "workspace": "term"}],
                        background=True, stop_on_change=False, then="none")
     assert "a scratchpad shows over" in str(out) and desk["dispatch"] == []
+
+
+# --- the trust wiring around an action -----------------------------------------
+
+
+def test_an_auth_dialog_is_never_driven(desk, monkeypatch):
+    monkeypatch.setattr(srv, "_resolve_window",
+                        lambda w="": dict(FLOAT, **{"class": "hyprpolkitagent"}))
+    with pytest.raises(srv.trust.TrustError, match="authentication"):
+        srv.window_act("close_window", target="0xabc")
+    assert desk["dispatch"] == []
+
+
+def test_a_locked_session_refuses_window_actions(desk, monkeypatch):
+    monkeypatch.setattr(srv.trust, "session_locked", lambda: "hyprlock")
+    with pytest.raises(srv.trust.TrustError, match="locked"):
+        srv.workspace_act("workspace", workspace="2")
+    assert desk["dispatch"] == []
+
+
+def test_a_targeted_action_does_not_absorb_the_humans_focus_move(desk, monkeypatch):
+    # a targeted action skips guard_seat, so it must not re-baseline the seat
+    # either: the human's move has to stay visible to the NEXT strict guard
+    monkeypatch.setenv("HYPRANIUM_STRICT", "1")
+    seat = {"cursor": (5, 5), "active": "0xabc"}
+    monkeypatch.setattr(srv.trust, "_seat", seat)
+    monkeypatch.setattr(srv.hyprctl, "cursor_pos", lambda: (77, 77))
+    srv.hypr("place_window", target="0xabc", x=200, y=50)
+    assert seat["cursor"] == (5, 5)
+
+
+def test_a_targeted_focus_action_re_baselines_its_own_change(desk, monkeypatch):
+    monkeypatch.setenv("HYPRANIUM_STRICT", "1")
+    seat = {"cursor": (5, 5), "active": "0xabc"}
+    monkeypatch.setattr(srv.trust, "_seat", seat)
+    monkeypatch.setattr(srv.hyprctl, "cursor_pos", lambda: (9, 9))
+    srv.hypr("focus_window", target="0xdef")
+    assert seat["cursor"] == (9, 9)
