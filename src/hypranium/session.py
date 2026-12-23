@@ -133,6 +133,20 @@ def discover_wayland_display(runtime: Path) -> str | None:
     return sorted(socks)[0] if socks else None
 
 
+def truncated_socket(runtime: Path) -> str | None:
+    """The IPC socket name Hyprland had to truncate, when the runtime dir is
+    too long for sun_path: the bind silently succeeds under a shortened name
+    ('.socket.s'), so waiting for '.socket.sock' would only ever time out."""
+    hypr = runtime / "hypr"
+    if not hypr.is_dir():
+        return None
+    for entry in hypr.glob("*/*"):
+        if (entry.name.startswith(".socket") and entry.name != ".socket.sock"
+                and ".socket.sock".startswith(entry.name)):
+            return entry.name
+    return None
+
+
 def ensure_session_env() -> None:
     """Make this process's session ready before its first tool: in nested
     mode, point the environment at the nested desktop (starting it if it is
@@ -155,7 +169,16 @@ def ensure_session_env() -> None:
 
 # --- the nested desktop (PRD section 6) ---------------------------------------
 
-NESTED_PREFIX = "hypranium-nested-"
+# Short on purpose: Hyprland's IPC sockets live under the runtime dir
+# ($XDG_RUNTIME_DIR/hypr/<instance signature>/.socket.sock), and sun_path is
+# 108 bytes (107 of content). The signature is at most 62 bytes (40-char
+# hash, 10-digit time, 10-digit pid), "/hypr/" 6 and "/.socket2.sock" 14,
+# leaving 25 for the runtime dir. An over-long path is silently truncated by
+# the bind, and the compositor looks healthy while nothing can reach it.
+NESTED_PREFIX = "hpn-"
+_MKDTEMP_SUFFIX = 8  # tempfile's random name length
+_SIGNATURE_MAX = 62  # hash_time_pid
+_MAX_RUNTIME_PATH = 107 - len("/hypr/") - _SIGNATURE_MAX - len("/.socket2.sock")
 DEFAULT_WIDTH, DEFAULT_HEIGHT = 1280, 720
 _START_TIMEOUT = 10.0
 _STOP_TIMEOUT = 1.5
@@ -474,6 +497,14 @@ class NestedSession:
             if instance and display:
                 self.instance, self.wayland_display = instance, display
                 return
+            truncated = truncated_socket(runtime)
+            if truncated:
+                raise NestedError(
+                    f"the nested compositor's IPC socket was bound as {truncated!r}, "
+                    f"not '.socket.sock': {runtime}/hypr/<signature>/.socket.sock is "
+                    "over the 107-byte Unix socket limit, so Hyprland silently "
+                    "truncated it. Set TMPDIR to a shorter directory."
+                )
             if self.compositor_proc is not None and self.compositor_proc.poll() is not None:
                 raise NestedError(
                     "the nested Hyprland exited during startup "
@@ -551,6 +582,13 @@ class NestedSession:
         back instead of the restart."""
         if not self.running:
             raise NestedError("no nested desktop is running to resize")
+        if self.mode == "nested-window":
+            raise NestedError(
+                "desktop_resize is only for the hidden nested desktop: in nested-window "
+                "the desktop is drawn in a window of the host session and its size "
+                "follows that window, so a monitor rule cannot resize it (resize the "
+                "Hyprland window in the host instead)"
+            )
         if (width, height) == (self.width, self.height):
             return f"the nested desktop is already {width}x{height}"
         open_windows = _nested_clients()
@@ -787,7 +825,13 @@ def status() -> dict[str, Any]:
 
 
 def _runtime_root() -> Path:
-    return Path(tempfile.gettempdir())
+    """Where the private runtime dirs live: TMPDIR when its path leaves room
+    for the socket path, /tmp otherwise. A runtime dir too long for sun_path
+    makes Hyprland bind a truncated socket name nothing can find."""
+    root = Path(tempfile.gettempdir())
+    if len(str(root)) + len(NESTED_PREFIX) + _MKDTEMP_SUFFIX <= _MAX_RUNTIME_PATH:
+        return root
+    return Path("/tmp")
 
 
 def _marker_pid(runtime: Path) -> int | None:

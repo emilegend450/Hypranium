@@ -76,6 +76,13 @@ def fake_outputs(monkeypatch):
     monkeypatch.setattr(hyprctl, "output_remove", remove)
 
 
+@pytest.fixture(autouse=True)
+def no_installed_compositor(monkeypatch):
+    """The dialect probe runs `Hyprland --version` when the host has the
+    binary: pin it away so fake Popens see only the spawns they model."""
+    monkeypatch.setattr(session.shutil, "which", lambda name: None)
+
+
 @pytest.fixture
 def spawned(tmp_path, monkeypatch):
     """Fake dbus-daemon and Hyprland processes: every Popen call is recorded
@@ -170,6 +177,44 @@ def test_the_command_runs_our_own_config(monkeypatch):
 
 
 # --- start ---------------------------------------------------------------------
+
+
+def test_the_runtime_dir_leaves_room_for_hyprlands_longest_socket(monkeypatch):
+    # sun_path is 108 bytes (107 of content): a runtime dir too long makes
+    # Hyprland bind a truncated name ('.socket.s') and discovery waits for
+    # '.socket.sock' forever. The longest signature is hash_time_pid.
+    longest = "f" * 40 + "_" + "9" * 10 + "_" + "9" * 10
+    monkeypatch.setattr(session.tempfile, "gettempdir", lambda: "/tmp")
+    root = session._runtime_root()
+    socket_path = f"{root}/{session.NESTED_PREFIX}{'x' * 8}/hypr/{longest}/.socket2.sock"
+    assert len(socket_path) <= 107
+    # a TMPDIR that would not fit is not used at all
+    monkeypatch.setattr(session.tempfile, "gettempdir", lambda: "/tmp/" + "deep/" * 20)
+    assert session._runtime_root() == Path("/tmp")
+
+
+def test_a_truncated_ipc_socket_is_reported_honestly(tmp_path, monkeypatch):
+    # Hyprland silently binds '.socket.s' when the path is too long: the
+    # failure must name that, not just time out
+    monkeypatch.setattr(session, "_runtime_root", lambda: tmp_path)
+
+    def fake_popen(argv, **kwargs):
+        runtime = Path(kwargs["env"]["XDG_RUNTIME_DIR"])
+        if argv[0] == "dbus-daemon":
+            (runtime / "bus").touch()
+            return FakeProc(40001)
+        instance = runtime / "hypr" / "nested_2_1"
+        instance.mkdir(parents=True)
+        (instance / ".socket.s").touch()  # the truncated name
+        (runtime / "wayland-1").touch()
+        return FakeProc(40002)
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    desktop = session.NestedSession("nested")
+    with pytest.raises(session.NestedError, match="truncated"):
+        desktop.start()
+    assert desktop.runtime_dir is None
+    assert list(tmp_path.glob(f"{session.NESTED_PREFIX}*")) == []
 
 
 def test_start_builds_a_private_session(tmp_path, monkeypatch, spawned):
@@ -654,6 +699,23 @@ def _boom():
 
 
 # --- resize --------------------------------------------------------------------
+
+
+def test_resize_in_nested_window_refuses_without_tearing_down(tmp_path, monkeypatch,
+                                                              spawned):
+    # the output follows the host toplevel window there: a monitor rule can
+    # never resize it, and a refusal must not destroy the session
+    desktop, _host = started(tmp_path, monkeypatch, mode="nested-window")
+    try:
+        monkeypatch.setattr(session, "_nested_clients", lambda: [])
+        with pytest.raises(session.NestedError, match="follows that window"):
+            desktop.resize(800, 600)
+        assert desktop.running and not desktop.broken
+        assert (desktop.width, desktop.height) == (1280, 720)
+        assert len(compositor_calls(spawned)) == 1  # no restart
+        assert desktop.runtime_dir is not None and desktop.runtime_dir.exists()
+    finally:
+        desktop.stop()
 
 
 def test_resize_refuses_while_windows_are_open(tmp_path, monkeypatch, spawned):
