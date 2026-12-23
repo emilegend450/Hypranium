@@ -13,10 +13,10 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_version_sources_agree():
-    # RELEASING.md requires bumping pyproject.toml (the PyPI build),
-    # __init__.py (what `hypranium --version` prints), server.json (the MCP
-    # registry entry), the skill and the Claude Code plugin; a release cut
-    # with only one bumped would report the previous version forever
+    # a release must bump pyproject.toml (the PyPI build), __init__.py (what
+    # `hypranium --version` prints), server.json (the MCP registry entry),
+    # the skill and the Claude Code plugin; a release cut with only one
+    # bumped would report the previous version forever
     version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
     assert hypranium.__version__ == version
 
@@ -57,9 +57,8 @@ def test_registry_ownership_token_matches_server_name():
     # the MCP registry proves we own the PyPI package by finding
     # `mcp-name: <name>` in the README it published as the package
     # description, and a PyPI release is immutable: a name that drifts from
-    # the token can only be fixed by cutting another version
-    pytest.skip("nothing is published to the MCP registry yet; the README carries the "
-                "token once it is (M6)")
+    # the token can only be fixed by cutting another version. The entry is
+    # not published yet, but the token must be right before the first release.
     name = json.loads((ROOT / "server.json").read_text())["name"]
     assert tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["readme"] == "README.md"
 

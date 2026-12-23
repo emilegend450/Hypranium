@@ -17,3 +17,13 @@ jobs:
       - run: uv sync
       - run: uv run pytest -q
       - run: uv run ruff check src tests
+      # the sdist is what downstream packagers run the suite from (#14): it
+      # must carry every file the tests read, so unpack it and run it there
+      - name: Test the sdist as a downstream packager would
+        run: |
+          mkdir -p /tmp/sdist/unpacked
+          uv build --sdist --out-dir /tmp/sdist
+          tar xzf /tmp/sdist/hypranium-*.tar.gz -C /tmp/sdist/unpacked
+          cd /tmp/sdist/unpacked/hypranium-*
+          uv sync
+          uv run pytest -q

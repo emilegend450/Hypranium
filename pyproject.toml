@@ -19,7 +19,7 @@ classifiers = [
     "Topic :: Desktop Environment :: Window Managers",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
-dependencies = ["mcp>=1.21.1,<3"]
+dependencies = ["mcp>=1.21.1,<3", "anyio>=4"]
 
 [project.urls]
 Homepage = "https://github.com/emilegend450/Hypranium"
@@ -46,6 +46,9 @@ include = [
     "/README.md", "/LICENSE", "/THIRD_PARTY_NOTICES.md", "/.claude-plugin",
     # the tests read these, and downstream packages run the tests from the sdist (#14)
     "/uv.lock", "/waybar/hypranium-status.sh", "/waybar/hypranium-beacon.sh",
+    "/waybar/README.md",
+    # README links them, and tests/test_registry_surfaces.py reads TOOL_SURFACE
+    "/docs/TOOL_SURFACE.md", "/docs/LIVE_TEST_CHECKLIST.md", "/docs/PRD.md",
 ]
 
 [dependency-groups]
