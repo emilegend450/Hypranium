@@ -199,6 +199,15 @@ def test_a_window_with_no_tree_returns_at_once(tree, monkeypatch):
     assert out == "chromium exposes no accessibility tree; use screen_shot + screen_zoom instead"
 
 
+def test_a_timeout_on_an_empty_tree_names_the_chromium_flag(tree, monkeypatch):
+    tree(([], {"empty": True}))
+    monkeypatch.setattr(srv.chromium, "is_chromium_pid", lambda pid: True)
+    monkeypatch.setattr(srv.a11y, "session_switch", lambda: True)
+    out = srv.wait_for("ui", match="Saved", window="0xb", timeout_s=1)
+    assert out.startswith("timeout: no control named like 'Saved' in chromium within 1s")
+    assert "--force-renderer-accessibility" in out
+
+
 def test_a_failed_read_is_tried_again(tree, monkeypatch):
     reads = iter([srv.a11y.A11yError("busctl timed out"), ([_el("Saved")], {})])
 

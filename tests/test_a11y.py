@@ -227,6 +227,26 @@ def test_find_actionable_only():
     assert truncated is False
 
 
+def test_a_window_with_no_tree_is_reported_empty():
+    # Chromium without its accessibility flag: the app root, its frame and a
+    # null object with no role - nothing that could ever match
+    bus = FakeBus({
+        ("app", "/root"): {"role": 75, "name": "Google Chrome", "children": [("app", "/f")]},
+        ("app", "/f"): {"role": 23, "name": "about:blank", "children": [("app", "/null")]},
+        ("app", "/null"): {"role": 0, "name": "", "children": []},
+    })
+    report = {}
+    els, _ = a11y.find_elements(bus, "app", "/root", role="button", report=report)
+    assert els == [] and report["empty"] is True
+
+
+def test_a_real_tree_with_no_match_is_not_empty():
+    bus, root = _tree()
+    report = {}
+    els, _ = a11y.find_elements(bus, *root, name="Nope", report=report)
+    assert els == [] and report["empty"] is False
+
+
 def test_a_role_without_a_name_is_named_from_its_number():
     bus, root = _tree()
     bus.nodes[("app", "/save")].update(role=7, role_name=None)
@@ -1599,7 +1619,7 @@ def test_an_empty_search_on_a_loaded_page_is_not_loading():
     bus, root = _browser()
     report = {}
     a11y.find_elements(bus, *root, name="nothing like it at all", report=report)
-    assert report == {"chrome": 0, "busy": False, "near": []}
+    assert report == {"chrome": 0, "empty": False, "busy": False, "near": []}
 
 
 def test_a_search_that_finds_something_reports_no_miss():

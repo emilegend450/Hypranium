@@ -83,14 +83,17 @@ Non-goals: GNOME support, X11, portal dependency, captcha solving, credential ha
 Decisions: **share HOME, private bus**; hidden by default, watchable with a flag.
 
 - Mode flag: `HYPRANIUM_SESSION=nested | nested-window | live` (nested default for agent work; live when explicitly attached to the human's desktop).
-- Nested session gets: private `XDG_RUNTIME_DIR`, private session `dbus-daemon`, private AT-SPI bus, its own nested Hyprland, and a virtual output. HOME is shared so the agent can open your real documents.
-- Launch modes, following wayland_computer_use_mcp's blackbox model:
-  - `nested` (default): headless virtual output, invisible.
-  - `nested-window`: a visible nested Hyprland window you can watch (Playwright-style).
-- Implementation reference: **read Niklas-Ehrenfried/wayland_computer_use_mcp's README and source before M2** - it implements this (private runtime dir + dbus-daemon + AT-SPI bus + nested compositor) in modes `auto`, `--virtual` (headless) and `--virtual-window` (visible nested window). On Hyprland the nested compositor is Hyprland itself, launched as a Wayland client of the host.
+- Nested session gets: private `XDG_RUNTIME_DIR`, private session `dbus-daemon`, private AT-SPI bus, and its own nested Hyprland. HOME is shared so the agent can open your real documents.
+- Both nested modes draw the desktop in a window of the host Wayland session: a compositor needs an allocator, the headless backend has none without a DRM device, and the host Wayland connection provides one. The nested config targets aquamarine's Wayland output (`WAYLAND-1`) only; any other output is the host's own display, and the session refuses to drive it.
+- Launch modes:
+  - `nested` (default): hidden. The host window is moved to the special workspace `special:hypranium-nested` (which no monitor shows) as soon as it appears, with `render_unfocused` set so the host keeps presenting it: a parked window gets no frame callbacks, and the nested compositor stalls once its buffers run out (captures hang, apps freeze). The focus that mapping stole is given back; the host's cursor and workspace are never touched.
+  - `nested-window`: the same nested compositor, its window left visible so you can watch it (Playwright-style).
+- Implementation reference: **read Niklas-Ehrenfried/wayland_computer_use_mcp's README and source before M2** - it implements the private runtime dir + dbus-daemon + AT-SPI bus + nested compositor part in modes `auto`, `--virtual` and `--virtual-window`. On Hyprland the nested compositor is Hyprland itself, launched as a Wayland client of the host.
 - Every agent action inside the nested session stays inside it - the host pointer/focus are never involved.
-- `desktop_resize` restarts the nested output at a new resolution (refused while windows are open, like deskwright).
+- `desktop_resize` restarts the nested output at a new resolution and re-parks the restarted host window in hidden mode (refused while windows are open, like deskwright).
 - Early test path: Hyprland can run nested inside the current GNOME session, so this milestone is testable before the session switch (needs the hyprland package installed).
+
+_Wording refined after 2f21d65: open for owner review._
 
 ## 7. Tool surface (proposal - refine in M1)
 

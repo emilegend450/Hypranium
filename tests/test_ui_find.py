@@ -56,6 +56,25 @@ def test_a_miss_is_honest_and_says_what_it_looked_for(wired):
     assert "no elements matching role 'menu' in yad" in out
 
 
+def test_a_window_with_no_tree_names_the_chromium_flag(wired):
+    def find(*a, **k):
+        k["report"]["empty"] = True  # nothing but the app root and frame
+        return [], False
+
+    wired.setattr(srv.a11y, "find_elements", find)
+    wired.setattr(srv.chromium, "is_chromium_pid", lambda pid: True)
+    wired.setattr(srv.a11y, "session_switch", lambda: True)
+    out = srv.ui_find(window="0xw", role="button")
+    assert "--force-renderer-accessibility" in out and "a11y on" not in out
+
+
+def test_a_real_tree_with_no_match_keeps_the_plain_answer(wired):
+    wired.setattr(srv.a11y, "find_elements", lambda *a, **k: ([], False))
+    wired.setattr(srv.chromium, "is_chromium_pid", lambda pid: True)
+    out = srv.ui_find(window="0xw", role="button")
+    assert out == "no elements matching role 'button' in yad"
+
+
 def test_a_cut_short_walk_says_a_match_may_lie_beyond(wired):
     wired.setattr(srv.a11y, "find_elements", lambda *a, **k: ([], True))
     assert "stopped after reading" in srv.ui_find(window="0xw", name="Deep")

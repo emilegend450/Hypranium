@@ -1058,6 +1058,20 @@ def _wake_on_title(address: str) -> None:
     _spawn(run)
 
 
+def _chromium_note(client: dict[str, Any]) -> str:
+    """Why a Chromium-based window shows no tree: the flag it must be started
+    with and the session switch it also needs (doctor names the same pair).
+    Empty for any other app."""
+    if not chromium.is_chromium_pid(client.get("pid")):
+        return ""
+    if a11y.session_switch() is False:
+        return ("; it is Chromium-based: a tree needs --force-renderer-accessibility in its "
+                "flags and the session accessibility switch, which is off: run "
+                "`hypranium a11y on`")
+    return ("; it is Chromium-based: a tree needs --force-renderer-accessibility in its "
+            "flags, then a restart")
+
+
 def _tree_frame(
     client: dict[str, Any],
 ) -> tuple[a11y.Bus, tuple[str, str], tuple[str, str] | None] | str:
@@ -1070,7 +1084,7 @@ def _tree_frame(
     app = a11y.app_for_pid(bus, client.get("pid"), title, tuple(client["size"]))
     if app is None:
         return (f"{cls} exposes no accessibility tree; use {_name('screenshot')} + "
-                f"{_name('zoom')} instead")
+                f"{_name('zoom')} instead{_chromium_note(client)}")
     frame = a11y.window_frame(bus, app[0], app[1], title, tuple(client["size"]))
     # a background press acts on the control itself, and a reading after
     # one must be of this window, not a same-titled one: prove the frame
@@ -1164,13 +1178,9 @@ def _ui_read(
         if more:
             tail += (f"; more follow and may still have controls, {nxt}" if dropped
                      else f"; more follow, {nxt}")
-        if chromium.is_chromium_pid(client.get("pid")):
-            # doctor names the same pair; here only the window that showed none
-            tail += ("; it is Chromium-based: a tree needs --force-renderer-accessibility in "
-                     "its flags" + (
-                         " and the session accessibility switch, which is off: run "
-                         "`hypranium a11y on`" if a11y.session_switch() is False
-                         else ", then a restart"))
+        if report.get("empty"):
+            # the window showed nothing but its skeleton: the flag is the likely fix
+            tail += _chromium_note(client)
         return f"no {what} elements in {cls}{where}{tail}{_missed(report)}"
     if getattr(_reads, "kept", False) and exact is not None and actionable and not offset \
             and not truncated and not more and not report.get("chrome") \
@@ -1288,6 +1298,9 @@ def ui_find(
                     "tree, so a match may lie beyond them")
         if more:
             tail += f"; more follow, call ui_find again with offset={offset + UI_PAGE}"
+        if report.get("empty"):
+            # nothing but the window's skeleton: not a real tree that missed
+            tail += _chromium_note(client)
         return f"no elements matching {what} in {cls}{tail}{_missed(report)}"
     if exact is None:
         out.append({"note": "these controls may be another window's: " + _UNSURE.format(
@@ -5720,6 +5733,9 @@ def _ui_wait(
             head += "; the page has not reached the accessibility tree yet"
         elif report.get("busy"):
             head += "; the page is still loading"
+        if report.get("empty"):
+            # the whole wait saw nothing but the window's skeleton
+            head += _chromium_note(now)
     if failed:
         head += f"; the last read failed: {failed}"
     names = "" if gone else _nearest_line(near)

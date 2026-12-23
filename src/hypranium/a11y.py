@@ -135,6 +135,10 @@ _CHROME_SIGNS = frozenset({38, 63})  # page tab list, tool bar: a browser draws 
 # drawn by the browser over its page, and kept with it: an alert or a
 # dialog is something the page waits on
 _OVER_PAGE = frozenset({2, 16, 101, 102})  # alert, dialog, notification, info bar
+# the app root and the toplevel frame: a window's skeleton, not its tree. A
+# window that exposes nothing else has no tree at all (Chromium without its
+# accessibility flag leaves exactly these and a null object).
+_SCAFFOLD_ROLES = frozenset({23, 75})  # frame, application
 # the names an empty search offers as nearest: names of controls, labels,
 # headings and rows, never a text field's contents
 # label, list item, table cell, heading, tree item
@@ -1018,8 +1022,9 @@ def find_elements(
     stays). Without both, nothing is left out. `report`, when given, gets
     `chrome`: how many elements were left out; `placeholder` True when the
     page is still Chromium's empty stand-in (_placeholder); and on an empty
-    result `busy`: whether a web document is still loading, and for a name
-    `near`: up to 5 names the walk read that are most like it."""
+    result `empty`: whether the window exposed nothing beyond its app root
+    and frame, `busy`: whether a web document is still loading, and for a
+    name `near`: up to 5 names the walk read that are most like it."""
     match = name_matcher(name) if name else None
     results: list[dict[str, Any]] = []
     # named elements in a role not listed: the ones with an action stand in
@@ -1039,6 +1044,7 @@ def find_elements(
     in_page: set[tuple[str, str]] = set()
     docs: list[tuple[str, str]] = []
     signs = False
+    content = False  # an object beyond the app root and frame: a tree, not its skeleton
     near: dict[str, None] = {}  # the names read, in order, for an empty search
 
     def flush() -> None:
@@ -1059,6 +1065,8 @@ def find_elements(
             break
         node = (svc, path)
         role_num = walk.role(node)  # also gates the value read below
+        if role_num > 0 and role_num not in _SCAFFOLD_ROLES:
+            content = True
         parent = walk.parents.get(node)
         transform = transforms.get(parent)
         if role_num == DOC_WEB_ROLE and parent is not None and transform is None:
@@ -1153,6 +1161,7 @@ def find_elements(
         if _placeholder(bus, walk, docs):
             report["placeholder"] = True
         if not results:
+            report["empty"] = not content
             report["busy"] = _loading(bus, docs)
             if match is not None:
                 report["near"] = nearest_names(name, near)
