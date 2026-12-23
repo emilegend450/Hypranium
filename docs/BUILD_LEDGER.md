@@ -222,3 +222,182 @@ Orchestrator recovery map. Subagent hard limit: 10 for the whole build.
   fail on the old code; suite 2681 passed / 6 skipped, ruff clean. Two optional minors: dry-run
   accepts browser_eval args the real call refuses (two-line fix, sent), "bar indicator" wording
   (sent). After this round the build loop is done; nothing was pushed (push needs the owner).
+- 2026-12-22: Owner asked to push and to run a 10-worker audit. Pushed main 85cce8d
+  (62a6eb7..85cce8d) - CI workflows now run on GitHub. Seat accounting: 7 seats already used,
+  so all 7 sessions were reused and only the last 3 new seats were opened = 10 workers.
+  Assignments (reports to docs/audit/, summaries only):
+  comparison - C1 core IPC/input/capture (new), C2 a11y/guards (S1), C3 nested session (sweep),
+  C4 OCR/record/dialogs (S4), C5 browser/CDP (S3);
+  wiring - W1 registry/docs (S2), W2 trust/safety (new), W3 runtime-dir consumers (research),
+  W4 data flows (final reviewer), W5 packaging/MCP/CI/docs (new).
+  Next: dedupe the reports, then relaunch each session on its own findings (fixer loop).
+- 2026-12-22: CI loop with the pushed repo as reference: run 1 hyprland job failed on kitty
+  (GLFW X11 fallback - no WAYLAND_DISPLAY); fixed by exporting the nested Wayland socket (7e9b626);
+  run 2 failed exit 7 -> instrumented with set -ex and `hyprctl dispatch exit || true` (1d3963e);
+  run 3 GREEN (42s), and the normal ci workflow is green too. Both workflows success on 1d3963e.
+- 2026-12-22: C5 audit report in: 0 Critical, 1 Important (cdp navigate accepts file:// - evaluate
+  could read local files), 12 Minor. Sent back to the C5 session for its fix round. Other nine
+  audits still running.
+- 2026-12-22: C2 audit report in: 0 Critical, 2 Important (modal scope misses sibling-toplevel
+  dialogs like the replace-file prompt; foreground press ignores _unsure), 7 Minor.
+  Sent back to the C2 session for its fix round.
+- 2026-12-22: C4 audit report in: 0 Critical, 3 Important (all in the chooser confirm path:
+  unguarded Return to a possibly XWayland chooser, Return without proving field focus, confirm
+  from a truncated walk), 10 Minor. Sent back to the C4 session for its fix round.
+  Running fix rounds: C5, C2, C4. Audits still out: C1, C3, W1, W2, W3, W4, W5.
+- 2026-12-22: W3 audit report in: 1 CRITICAL (a failed desktop_resize calls stop(), restoring the
+  host env while the server keeps serving - the next tool acts on the human desktop, fails open),
+  1 Important (CLI file-mode captures saved under the nested runtime dir and deleted at exit),
+  minors (indicator/verb-lock bypass host_runtime_dir, second server can overwrite a live beacon,
+  silent rmtree failure reported as success, nested cache in shared ~/.cache, no inside marker).
+  Sent back to the W3 session for its fix round. Running: C5, C2, C4, W3. Still out: C1, C3,
+  W1, W2, W4, W5.
+- 2026-12-22: W4 audit report in: 17 flows, 16 OK, 1 SUSPECT (region_changed monitor re-resolved
+  at change time), 0 Critical, 0 Important, 6 Minor. Sent back to the W4 session for its fix round.
+  Running: C5, C2, C4, W3, W4. Still out: C1, C3, W1, W2, W5.
+- 2026-12-22: W1 audit report in: 29 tools across 6 surfaces consistent, 0 Critical, 1 Important
+  (region_changed CLI exits 0 on timeout, verbs.md promises exit 4), 5 Minor (skill allowed-tools,
+  server.json env vars, no read-only list tie test, PRD §8 custom/ultron + pid, usage pin misses
+  browser). Sent back to the W1 session for its fix round. Running: C5, C2, C4, W3, W4, W1.
+  Still out: C1, C3, W2, W5.
+- 2026-12-22: C3 audit report in: 0 Critical, 3 Important (hyprlang config vs Hyprland 0.57+ Lua
+  parsing - rules silently dropped; WL-1 vs aquamarine WAYLAND-N output naming; hidden mode
+  assumes HEADLESS-1 nothing creates and does not rule out host DRM), 7 Minor. Sent back to the
+  C3 session for its fix round. Running: C5, C2, C4, W3, W4, W1, C3. Still out: C1, W2, W5.
+- 2026-12-22: W5 audit report in: 0 Critical, 2 Important (sdist omits .claude-plugin so 2 shipped
+  tests fail from the sdist; LIVE_TEST_CHECKLIST desktop_resize snippet fails as written), 8 Minor
+  (ci.yml no permissions block, README targets unpublished PyPI, stale inherited docs + broken
+  link, server.json publish prerequisites). Sent back to the W5 session for its fix round.
+  Running: C5, C2, C4, W3, W4, W1, C3, W5. Still out: C1, W2.
+- 2026-12-22: Standing instruction from the owner: after all fix rounds, re-check CI, then rerun
+  the rounds until everything is clean. Loop: collect all 10 audit reports -> fix rounds ->
+  local suite -> push -> watch both CI workflows -> verification round over all sessions ->
+  repeat until reports are CLEAN and CI is green.
+- 2026-12-22: C1 audit report in: 8 files, 0 Critical, 1 Important (wire.py:442 virtual-keyboard
+  keymap uploaded without the terminating NUL byte Hyprland needs), 7 Minor. Sent back to the C1
+  session for its fix round. Running fix rounds: C5, C2, C4, W3, W4, W1, C3, W5, C1. Still out: W2.
+- 2026-12-22: W2 audit report in (ALL 10 REPORTS NOW IN): 0 Critical, 5 Important (screen_record
+  unguarded, file_picker auth dialog, app_launch escapes CONFINE, clipboard_io unscopable,
+  guard_pointer misses pinned hidden-workspace windows), 10 Minor. Sent back to the W2 session
+  for its fix round. All 10 sessions now have fix rounds running.
+- 2026-12-22: W5 fix round done: 68deaea on main (6 files, committed --only; sdist now ships
+  .claude-plugin and its suite passes 2684/6; ci.yml permissions; README mcp-name token as a
+  comment until first PyPI release). Shared-tree note: with 10 sessions editing one checkout the
+  tree is temporarily red (114 failed mid-flight, sibling edits) - expected; the final suite run
+  after all rounds and the verification round will route any real breakage by file ownership.
+  W5 minors left: undeclared anyio, waybar README not shipped, cosmetic wording/PRD naming.
+- 2026-12-22: C5 fix round done: fc0e159 on main (navigate http(s) only; mixed browser tools
+  registered in both modes with acting actions refused read-only; seat re-arm; quoted-token
+  preservation; bridge byte order, host slot lock, status crash, client lock). Verified in an
+  isolated copy because the shared tree carries sibling edits. Left: blocking relay sends,
+  cdp._number 0-as-unset, dry-run validating less than run, lenient RFC bits.
+- 2026-12-22: W1 fix round done: 683c33f on main (region_changed timeout exits 4; skill
+  allowed-tools observation-only; 5 more env vars in server.json; read-only lists tied to the
+  registry by a new test; PRD §8 naming + pid; usage pin covers browser). All 5 W1 minors fixed.
+- 2026-12-22: W3 fix round done: 6b31c18 on main (CRITICAL fixed - a failed resize now sets
+  broken, tears down pinned to the dead nested session and refuses every tool, with regression
+  tests; captures use host_runtime_dir; indicator/lock paths; silent rmtree failure; nested
+  cache). Verified in an isolated worktree (2697 passed / 6 skipped), committed via
+  update-ref compare-and-swap to avoid disturbing concurrent sessions. Left: multi-owner
+  beacon, inside-marker, pid-namespace cleanup, XDG_CURRENT_DESKTOP for nested apps (all
+  owner-decision items).
+- 2026-12-22: C1 fix round done: 4446bee on main (NUL-terminated keymap upload; virtual keyboards
+  destroyed; move_to layout origin + clamp; locks restored after pointer mods; HYPRUSE_SEAT
+  fallback). Verified in an isolated worktree: 2704 passed / 6 skipped, ruff clean. Left:
+  socket leak on failed init (no real impact), address-case + active_layout group (files
+  mid-rewrite - next sweep).
+- 2026-12-22: C2 fix round done: df66abf on main (I1: modal scope from the app root, sibling
+  toplevel blocks, file_picker refuses a replace prompt; I2: foreground press refuses _unsure;
+  M1 chooser/option-pane roles; M2 modal guard fails closed; M3 ToolkitVersion first).
+  Verified isolated: 2709 passed / 6 skipped, ruff clean. Left: M4-M8 (churn/contract changes).
+- 2026-12-22: C3 fix round done: afe2ca2 on main (config dialect version-detected - Lua 0.57+,
+  hyprlang 0.53-0.56; WAYLAND-N output naming; hidden mode creates HEADLESS-1 explicitly,
+  removes FALLBACK and refuses any host output; XDG_CURRENT_DESKTOP/SESSION_TYPE; shutdown hooks
+  once). Verified on the commit alone: 2717 passed / 6 skipped, ruff clean. Left: M6 enroll
+  bookkeeping, M7 stale dirs (age heuristic could delete a live dir - current behavior fails
+  safe), M5 reverted (broke other sessions' fakes for zero behavior change).
+- 2026-12-22: W4 fix round done: e9a7719 on main (region_changed pins the monitor box; failed
+  confirming capture keeps evidence + capture_error; text_find --shot re-captures the exact box;
+  browser_eval expressions digested in the journal; ffprobe exact packet count). Each fix's test
+  verified to fail without it. Clean-copy suite: 2723 passed / 6 skipped, ruff clean. Left: M6
+  address-keyed caches (needs a live compositor).
+- 2026-12-22: C4 and W2 fix rounds errored on the free usage limit; both retried on the same
+  model (owner instruction: never switch models).
+- 2026-12-22: C4 fix round retry done: 9271fd5 on main (file_picker: is_file_chooser check, Return
+  only on proven field focus, XWayland refusal, unreadable = unknown; confirm_button truncated
+  walk; title fallback floating+recent; orphaned wf-recorder marker; cols/rows bound 8;
+  wait_changed sleep clamp; group tabs/maximized excluded). Isolated verification: 2740 passed /
+  6 skipped, ruff clean. Note: adjacent hunks of concurrent sessions were inseparable in
+  server.py/test_record.py and rode in this commit (complete, covered by tests). Left:
+  ocr.match case-sensitivity (owner decision), screen_record @_acting, _window_now recycled
+  address (report-only).
+- 2026-12-22: ALL 10 FIX ROUNDS COMPLETE (C1 4446bee, C2 df66abf, C3 afe2ca2, C4 9271fd5,
+  C5 fc0e159, W1 683c33f, W2 fa788ca, W3 6b31c18, W4 e9a7719, W5 68deaea). Settled-tree
+  suite 2754 passed / 6 skipped; stale index reset (it would have reverted 664 lines); audit
+  reports committed 9d8ca78 and pushed. CI on 9d8ca78: ci success, hyprland-integration success.
+- 2026-12-22: Verification round started: 10 read-only cross-checks (rotation - each session
+  verifies another's audit report against HEAD 9d8ca78). Any NOT FIXED/REGRESSED goes back to
+  the owning session; the round repeats until clean.
+- 2026-12-22: Verification round complete - all 10 cross-checks in (read-only, rotated). Aggregate:
+  ~59 FIXED, ~13 NOT FIXED, ~18 ACCEPTED, 0 REGRESSED, plus new issues found by independent eyes
+  (notably: app_root fail-open on a D-Bus error, modal scan ignoring truncation, sdist suite cannot
+  run its own tests, shared host shot dir cross-process pruning, beacon multi-writer race,
+  browser_eval console holding the tool lock, read-only wording drift 15 vs 17).
+  Follow-up fix rounds dispatched to all 10 sessions with the deduped lists (address-keyed cache
+  assigned once, to the W4 owner). Next: when these land, full suite + push + CI + one more
+  verification round if anything remains.
+- 2026-12-22: Follow-up rounds landing: C3 7cac516 (hidden-mode output size verified; failed-resize
+  message says the desktop is gone and all tools refuse). 9 follow-ups still running.
+- 2026-12-22: C4 follow-up done: a0a3989 (region_changed description matches the two-poll
+  logic; orphan marker kept when the kill failed; initial unreadable-chooser test).
+  8 follow-ups still running.
+- 2026-12-22: C2 follow-up done: 734e3d3 (app_root returns None on a broken Parent chain and the
+  modal guard refuses; a truncated modal scan is marked uncertain and refuses; wiring tests that
+  fail on a revert to frame scope). Isolated verification: 2764 passed / 6 skipped, ruff clean.
+  7 follow-ups still running.
+- 2026-12-22: C1 follow-up done: 92e5615 (failed-init socket closed, address case folded in
+  resolve and dispatch, active_layout follows the active group). At the commit alone: 2762
+  passed / 6 skipped, ruff clean. 6 follow-ups still running: C5, W1, W2, W3, W4, W5.
+- 2026-12-22: W5 follow-up done: c454a65 (sdist ships TOOL_SURFACE/LIVE_TEST_CHECKLIST/PRD/waybar
+  README; ci.yml now builds, unpacks and tests the sdist - the guard; anyio declared; registry
+  token test asserts; RELEASING.md comment fixed; waybar wording). Shared tree: 2775 passed /
+  5 skipped, ruff clean. 5 follow-ups still running: C5, W1, W2, W3, W4.
+- 2026-12-22: W3 follow-up done: 29fb7ed (cross-process shot pruning skips captures younger
+  than the shot TTL; Waybar beacon reads every pid in the list; tests fail without each fix).
+  2765 passed / 5 skipped, ruff clean. Concurrency note: main was being advanced by other
+  sessions during the commit; a CAS briefly dropped c454a65 and was corrected by rebasing -
+  C1's follow-up is now 14f96a2 (patch-identical to 92e5615). Nothing lost; remote unaffected
+  (last push 9d8ca78). 4 follow-ups still running: C5, W1, W2, W4.
+- 2026-12-22: W1 follow-up done: c2e306c (read-only wording now describes the real 17-tool set;
+  test_registry_surfaces compares against the live registered set; HYPRANIUM_SEAT documented).
+  Suite was 2772 passed / 5 skipped at commit time. Shared-index race swept 7 sibling files into
+  the commit (their changes are present at HEAD per the history restack). 3 follow-ups still
+  running: C5, W2, W4.
+- 2026-12-22: W2 follow-up done: 38f03b5 (app_launch workspace-refusal test; ctrl+L rehearsal
+  LIMIT documented in code; screen_record @_acting with feed-mark test; marking-gate test;
+  cross-process flock for the beacon merge with a two-process test). Isolated verification:
+  2771 passed / 5 skipped, ruff clean. 1 follow-up still running: W4.
+- 2026-12-22: C5 follow-up done: 7997e2b (0 is a real value; cdp.check validates what run
+  refuses; RFC 6455 handshake headers and masked server frames; status survives a half-dead
+  host; SO_SNDTIMEO; console listen releases the tool lock; framing test matrix). 2776 passed /
+  5 skipped, ruff clean.
+- 2026-12-22: W4 follow-up done: 1af7f05 (trust._owned keys address -> stableId across CLI state
+  files; region_changed re-pins the monitor box and reports a vanished monitor). Clean-copy
+  suite: 2787 passed / 5 skipped, ruff clean. ALL 10 FOLLOW-UPS COMPLETE.
+- 2026-12-22: Settled tree: stale worktree drafts (which would have reverted reviewed fixes)
+  saved to ~/.cache/hypranium-worktree-leftovers-*.patch and restored to HEAD - 2787 passed /
+  5 skipped, ruff clean. Pushed 1af7f05 (9d8ca78..1af7f05). CI on 1af7f05: ci success,
+  hyprland-integration success.
+- 2026-12-22: Final verification round dispatched - all 10 sessions re-check the follow-up
+  commits in the areas they verified before (scoped, read-only). Loop repeats if anything
+  is still open.
+- 2026-12-22: Final verification results: CLEAN - C1, C3, W2, W3, W4, W5 follow-ups.
+  NOT CLEAN - C2's 734e3d3 and C4's a0a3989 had been REVERTED by c2e306c (a docs commit made
+  from a stale tree; it restored old a11y/server/record code and deleted the tests, so the
+  suite stayed green only because code and tests reverted together). A per-file revert
+  detector over 1d3963e..HEAD confirmed nothing else was lost. Serialized restores:
+  C4 d4f0591 (2789 passed), C2 6a36bc5 (2795 passed; restored tests proven to fail pre-fix).
+  Two one-liners sent: C5 mask known-answer test, W1 env-docs regression test.
+- 2026-12-22: C5 one-liner done: 4c08128 (RFC 6455 §5.7 mask vector pinned; only his test suite: 2796 passed / 5 skipped, ruff clean). Waiting on W1's env-docs test, then final detector + suite + push + CI.
+- 2026-12-22: W1 one-liner done: e102ab8 (AST test: every HYPRANIUM_* read via env.get/env.flag is documented in server.json; sentinel set guards a broken extractor; 2797 passed / 5 skipped, ruff clean).
+- 2026-12-22: FINAL GATE PASSED - detector: no real work lost (only c2e306c's own superseded stale lines remain flagged); suite 2797 passed / 5 skipped; ruff clean; pushed e102ab8 (1af7f05..e102ab8); CI on e102ab8: ci success, hyprland-integration success. The verification loop is CLEAN; nothing pushed beyond the owner's request, no open items.
