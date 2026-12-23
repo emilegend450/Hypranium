@@ -27,7 +27,7 @@ MARKS = {"window": "0xaaa", "class": "kitty", "ts": 1234.5,
 
 
 def _remember_everything():
-    trust._owned.update({"0xaaa", "0xbbb"})
+    trust._owned.update({"0xaaa": "", "0xbbb": ""})
     trust._seat["cursor"] = (640, 480)
     trust._seat["active"] = "0xaaa"
     srv._last_marks = dict(MARKS)
@@ -50,6 +50,16 @@ def test_round_trip_restores_marks_owned_seat_and_flags():
     # mark numbers come back as ints after the JSON round trip
     assert srv.marks_state() == MARKS
     assert cli_state.flag("marking_installed") is True
+
+
+def test_the_owned_stable_ids_survive_the_round_trip():
+    # an address alone cannot tell our window from a later one at the same
+    # address: the id remembered with it has to come back too
+    trust._owned.update({"0xaaa": "18000001"})
+    cli_state.save()
+    trust._owned.clear()
+    cli_state.restore()
+    assert trust._owned == {"0xaaa": "18000001"}
 
 
 def test_another_compositor_instance_is_forgotten(monkeypatch):
@@ -78,18 +88,19 @@ def test_unreadable_or_foreign_files_mean_nothing_remembered():
 
 
 def test_launched_confinement_prunes_windows_that_are_gone(monkeypatch):
-    trust._owned.update({"0xaaa", "0xdead"})
+    trust._owned.update({"0xaaa": "18000001", "0xdead": "18000002"})
     cli_state.save()
     monkeypatch.setenv("HYPRANIUM_CONFINE", "launched")
     monkeypatch.setattr(hyprctl, "query", lambda cmd: [{"address": "0xaaa"}])
     trust._owned.clear()
     cli_state.restore()
-    # 0xdead can be handed to an unrelated window later; it is not ours any more
-    assert trust.owned() == {"0xaaa"}
+    # 0xdead can be handed to an unrelated window later; it is not ours any
+    # more, and 0xaaa keeps the id that refuses a reused address
+    assert trust._owned == {"0xaaa": "18000001"}
 
 
 def test_pruning_keeps_the_set_when_the_window_list_is_unreadable(monkeypatch):
-    trust._owned.update({"0xaaa"})
+    trust._owned.update({"0xaaa": ""})
     cli_state.save()
     monkeypatch.setenv("HYPRANIUM_CONFINE", "launched")
 
@@ -131,7 +142,7 @@ def test_two_compositor_instances_keep_their_own_state(monkeypatch):
     cli_state._flags = {}
     cli_state.restore()
     assert trust.owned() == set() and srv.marks_state() == {}  # nothing of sig-a leaks
-    trust._owned.add("0xccc")
+    trust._owned["0xccc"] = ""
     trust._seat.update(cursor=(1, 2), active="0xccc")
     cli_state.save()
 

@@ -19,9 +19,10 @@ def clean_env(monkeypatch):
     trust._seat["active"] = None
 
 
-def client(addr="0xa", cls="kitty", ws=1):
+def client(addr="0xa", cls="kitty", ws=1, stable=""):
     return {"address": addr, "class": cls, "at": [0, 0], "size": [100, 100],
-            "workspace": {"id": ws}, "mapped": True, "pid": 1, "title": ""}
+            "workspace": {"id": ws}, "mapped": True, "pid": 1, "title": "",
+            "stableId": stable}
 
 
 # --- confinement ------------------------------------------------------------
@@ -38,6 +39,27 @@ def test_confine_launched_only_owned(monkeypatch):
     trust.guard_client(client(addr="0xowned"))  # ok
     with pytest.raises(trust.TrustError, match="confinement scope"):
         trust.guard_client(client(addr="0xother"))
+
+
+def test_confine_launched_refuses_an_address_reused_by_another_window(monkeypatch):
+    # an address is a heap pointer Hyprland hands out again; the stable id
+    # remembered at launch is what tells our window from the next one there
+    monkeypatch.setenv("HYPRANIUM_CONFINE", "launched")
+    trust.note_launched("0xabc", "kitty", "18000001")
+    trust.guard_client(client(addr="0xabc", stable="18000001"))  # the window we opened
+    with pytest.raises(trust.TrustError, match="confinement scope"):
+        trust.guard_client(client(addr="0xabc", stable="18000002"))  # another window
+    with pytest.raises(trust.TrustError, match="confinement scope"):
+        trust.guard_client(client(addr="0xabc"))  # it cannot prove which one it is
+
+
+def test_confine_launched_without_ids_still_keys_on_the_address(monkeypatch):
+    # Hyprland before 0.54 reports no stableId: the address is all there is
+    monkeypatch.setenv("HYPRANIUM_CONFINE", "launched")
+    trust.note_launched("0xabc", "kitty")
+    trust.guard_client(client(addr="0xabc"))
+    with pytest.raises(trust.TrustError, match="confinement scope"):
+        trust.guard_client(client(addr="0xdef"))
 
 
 def test_confine_by_class(monkeypatch):

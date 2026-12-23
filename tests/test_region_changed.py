@@ -140,6 +140,40 @@ def test_a_monitor_change_delivers_the_waited_monitor(monkeypatch):
     assert seen["extra"]["monitor"] == "eDP-1" and seen["extra"]["geometry"] == [0, 0, 1920, 1080]
 
 
+def test_a_monitor_that_changed_scale_during_the_wait_is_recomputed(monkeypatch):
+    # a scale or rotation change moves the monitor's logical box while the
+    # wait blocks: delivering the box read at the start would show another
+    # area under the pinned monitor's name
+    from hypranium import hyprctl
+
+    edp = {"name": "eDP-1", "focused": True, "x": 0, "y": 0, "width": 1920, "height": 1080}
+    reads = iter([[edp], [dict(edp, scale=2.0)]])
+    monkeypatch.setattr(hyprctl, "query", lambda what: next(reads))
+    stub_wait(monkeypatch, {"changed": True, "waited_seconds": 0.5, "polls": 2,
+                            "change": {"changed_bytes": 9}, "best": {}, "detail": "landed"})
+    seen = {}
+    monkeypatch.setattr(srv, "_deliver_capture", lambda **kw: seen.update(kw) or ["capture"])
+    assert srv.region_changed(timeout=1, poll=0.1) == ["capture"]
+    assert seen["region"] == "0,0 960x540"  # the box at scale 2, not the one waited on
+    assert seen["extra"]["geometry"] == [0, 0, 960, 540]
+    assert "layout changed" in seen["extra"]["note"]
+
+
+def test_a_monitor_gone_during_the_wait_is_said(monkeypatch):
+    from hypranium import hyprctl
+
+    edp = {"name": "eDP-1", "focused": True, "x": 0, "y": 0, "width": 1920, "height": 1080}
+    reads = iter([[edp], []])
+    monkeypatch.setattr(hyprctl, "query", lambda what: next(reads))
+    stub_wait(monkeypatch, {"changed": True, "waited_seconds": 0.5, "polls": 2,
+                            "change": {"changed_bytes": 9}, "best": {}, "detail": "landed"})
+    seen = {}
+    monkeypatch.setattr(srv, "_deliver_capture", lambda **kw: seen.update(kw) or ["capture"])
+    srv.region_changed(timeout=1, poll=0.1)
+    assert seen["region"] == "0,0 1920x1080"  # the only box we can name
+    assert "gone" in seen["extra"]["note"]
+
+
 def test_a_failed_capture_keeps_the_change_evidence(monkeypatch):
     # the wait may have run for minutes to see the change: an error from the
     # confirming capture must not throw that away

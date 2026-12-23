@@ -851,7 +851,7 @@ def test_an_observe_verb_does_not_clobber_what_another_verb_saved(stub, monkeypa
     stub("desktop", SNAP)
     verbs.main(["desktop"])  # creates the state file
     on_disk = json.loads(cli_state.path().read_text())
-    on_disk["trust"]["owned"] = ["0xaaa"]
+    on_disk["trust"]["owned"] = {"0xaaa": ""}
     on_disk["marks"] = {"window": "0x1", "class": "kitty", "ts": 1.0,
                         "items": {"1": {"dx": 1, "dy": 2, "label": "l"}}}
 
@@ -862,7 +862,7 @@ def test_an_observe_verb_does_not_clobber_what_another_verb_saved(stub, monkeypa
     monkeypatch.setattr(srv, "desktop", slow_desktop)
     verbs.main(["desktop"])
     after = json.loads(cli_state.path().read_text())
-    assert after["trust"]["owned"] == ["0xaaa"]
+    assert after["trust"]["owned"] == {"0xaaa": ""}
     assert after["marks"]["items"]["1"]["label"] == "l"
 
 

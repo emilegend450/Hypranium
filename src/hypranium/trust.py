@@ -58,18 +58,22 @@ def _flag(name: str, default: str = "") -> bool:
 
 # --- confinement ------------------------------------------------------------
 
-_owned: set[str] = set()  # window addresses hypranium launched this session
+_owned: dict[str, str] = {}  # window address -> Hyprland stable id ("" when unknown)
 
 _OWNED_TAG = "hypranium-owned"
 
 
-def note_launched(address: str, label: str = "") -> None:
+def note_launched(address: str, label: str = "", stable_id: str = "") -> None:
     """Record a window hypranium opened (for `launched` confinement), and when
     HYPRANIUM_MARK is on, make it legible: tag it `hypranium-owned` (which the
-    border rule from init_marking colors) and flash an on-screen notice."""
+    border rule from init_marking colors) and flash an on-screen notice.
+
+    `stable_id` is Hyprland's id for the window (clients' stableId). An
+    address is a heap pointer the compositor hands to a later window, so the
+    remembered identity is (address, stable id), never the address alone."""
     if not address:
         return
-    _owned.add(address)
+    _owned[address] = str(stable_id or "")
     if _flag("MARK"):
         with contextlib.suppress(hyprctl.HyprctlError):
             hyprctl.dispatch("tagwindow", f"+{_OWNED_TAG}", f"address:{address}")
@@ -92,7 +96,7 @@ def owned() -> set[str]:
 
 def export_state() -> dict[str, Any]:
     return {
-        "owned": sorted(_owned),
+        "owned": dict(_owned),
         "seat": {"cursor": _seat["cursor"], "active": _seat["active"]},
         "notify_ts": _last_notify["ts"],
     }
@@ -109,8 +113,10 @@ def restore_state(state: Any) -> None:
         state = {}
     owned = state.get("owned")
     _owned.clear()
-    if isinstance(owned, list):
-        _owned.update(a for a in owned if isinstance(a, str))
+    if isinstance(owned, dict):
+        _owned.update((a, str(sid or "")) for a, sid in owned.items() if isinstance(a, str))
+    elif isinstance(owned, list):  # a state file from before stable ids were kept
+        _owned.update((a, "") for a in owned if isinstance(a, str))
     seat = state.get("seat")
     seat = seat if isinstance(seat, dict) else {}
     cursor = seat.get("cursor")
@@ -165,7 +171,14 @@ def _client_in_scope(client: dict[str, Any], scope: tuple[str, Any]) -> bool:
             vals is None or _client_in_scope(client, vals)
         )
     if kind == "launched":
-        return client.get("address") in _owned
+        address = str(client.get("address") or "")
+        if address not in _owned:
+            return False
+        # an address Hyprland handed to a later window is not the one we
+        # opened: with a remembered id the window must carry it too (empty:
+        # the compositor reports no ids, so the address is all there is)
+        known = _owned[address]
+        return not known or str(client.get("stableId") or "") == known
     if kind == "class":
         return client.get("class") in vals
     ws = client.get("workspace", {}) or {}

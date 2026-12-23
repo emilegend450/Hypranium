@@ -41,7 +41,7 @@ def test_notify_keeps_ordinary_text_unchanged(monkeypatch):
 
 def test_a_launched_window_class_cannot_inject_a_dispatch(monkeypatch):
     monkeypatch.setenv("HYPRANIUM_MARK", "1")
-    monkeypatch.setattr(trust, "_owned", set())
+    monkeypatch.setattr(trust, "_owned", {})
     monkeypatch.setattr(hyprctl, "dispatch", lambda *a: None)  # the tag, not under test
     calls = _capture(monkeypatch)
     trust.note_launched("0xabc", "evil/--batch;dispatch exec rm -rf ~")

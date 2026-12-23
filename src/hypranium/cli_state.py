@@ -144,18 +144,20 @@ def _merge_shots(current: Any, mine: dict[str, Any]) -> dict[str, Any]:
     return {"next": nxt, "items": items}
 
 
-def _prune_owned(owned: Any) -> list[str]:
+def _prune_owned(owned: Any) -> dict[str, str]:
     """An address the compositor no longer lists can be handed to a new,
     unrelated window later, and a persisted owned-set outlives windows far
     more often than a server session does. Drop the dead ones before a
-    confinement decision leans on them. An unreadable window list leaves the
-    set alone: the action about to run will fail on the same IPC anyway."""
-    if not isinstance(owned, list) or not owned:
-        return []
+    confinement decision leans on them; the ones still listed keep their
+    stable id, which is what refuses an address reused by another window.
+    An unreadable window list leaves the set alone: the action about to run
+    will fail on the same IPC anyway."""
+    if not isinstance(owned, dict) or not owned:
+        return {}
     with contextlib.suppress(Exception):
         live = {c.get("address") for c in hyprctl.query("clients")}
-        return sorted(a for a in owned if a in live)
-    return list(owned)
+        return {a: sid for a, sid in owned.items() if a in live}
+    return dict(owned)
 
 
 def flag(name: str) -> Any:
@@ -173,7 +175,9 @@ def _merge(current: dict[str, Any], mine: dict[str, Any]) -> dict[str, Any]:
     another process is as much ours as one here."""
     cur_trust = current.get("trust") if isinstance(current.get("trust"), dict) else {}
     my_trust, old_trust = mine["trust"], _restored.get("trust", {})
-    owned = set(cur_trust.get("owned") or []) | set(my_trust["owned"])
+    cur_owned = cur_trust.get("owned")
+    cur_owned = cur_owned if isinstance(cur_owned, dict) else {}
+    owned = {**cur_owned, **my_trust["owned"]}
     seat = my_trust["seat"] if my_trust["seat"] != old_trust.get("seat") else (
         cur_trust.get("seat") or my_trust["seat"]
     )
@@ -184,7 +188,7 @@ def _merge(current: dict[str, Any], mine: dict[str, Any]) -> dict[str, Any]:
     flags = dict(current.get("flags") or {}) if isinstance(current.get("flags"), dict) else {}
     flags.update(mine["flags"])
     return {
-        "trust": {"owned": sorted(owned), "seat": seat, "notify_ts": notify_ts},
+        "trust": {"owned": owned, "seat": seat, "notify_ts": notify_ts},
         "marks": marks,
         "flags": flags,
         "shots": _merge_shots(current.get("shots"), mine.get("shots") or {}),

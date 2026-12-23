@@ -681,6 +681,28 @@ def frame_diff(
     return report
 
 
+def _repinned_monitor(where: dict[str, Any], region: str) -> tuple[str, str]:
+    """The monitor box to deliver from after a wait, and a note when it had
+    to change. The wait is pinned to the box it read at the start, but a
+    scale or rotation change during it (up to 300 s) moves the monitor's
+    logical rect: capturing the old box would show another area while the
+    reply named the pinned monitor. The shot's own transform stays exact for
+    whatever it captures."""
+    try:
+        monitors = hyprctl.query("monitors")
+    except Exception:
+        return region, ""
+    m = next((m for m in monitors if str(m.get("name", "")) == where.get("monitor")), None)
+    if m is None:
+        return region, "the waited monitor is gone, so the capture may show another output"
+    x, y, w, h = hyprctl.logical_rect(m)
+    if [x, y, w, h] == where.get("geometry"):
+        return region, ""
+    where["geometry"] = [x, y, w, h]
+    return (f"{x},{y} {w}x{h}",
+            "the monitor's layout changed during the wait, so the capture is of its box now")
+
+
 @journal.journaled("observe")
 def region_changed(
     region: str = "", timeout: float = 10.0, poll: float = 0.3,
@@ -717,8 +739,13 @@ def region_changed(
     if not result["changed"]:
         trust.remember_seat()
         return {**result, **where}
+    repinned = ""
+    if where.get("target") == "monitor":
+        region, repinned = _repinned_monitor(where, region)
     extra = {**where, **{k: result[k] for k in ("changed", "waited_seconds", "polls",
                                                "change")}}
+    if repinned:
+        extra["note"] = repinned
     try:
         return _deliver_capture(region=region, extra=extra)
     except Exception as exc:  # the change is the finding: no capture failure drops it
@@ -4625,7 +4652,7 @@ def launch(
             "move_window if needed"
         )
     # owned-set for `launched` confinement; tag + notify when HYPRANIUM_MARK
-    trust.note_launched(win["address"], win.get("class", ""))
+    trust.note_launched(win["address"], win.get("class", ""), win.get("stableId", ""))
     ws = win.get("workspace", {})
     result: dict[str, Any] = {
         "address": win["address"],
