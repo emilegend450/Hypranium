@@ -99,6 +99,25 @@ def _control(addr: str, name: str) -> dict:
     return found[0]
 
 
+def _settled(addr: str, name: str, want: str, timeout: float = 10.0) -> str:
+    """A control's value once it reaches `want`, polling up to `timeout`.
+
+    sendshortcut delivery is asynchronous: the compositor confirms every key
+    before keyboard() returns, but the app has not necessarily processed them
+    yet, so a read right after can be a prefix. Each intermediate read must be
+    a prefix of `want` too: a value that is not one can never become `want` by
+    appending, so it is text out of order, not text still arriving."""
+    deadline = time.monotonic() + timeout
+    seen = ""
+    while time.monotonic() < deadline:
+        seen = _control(addr, name).get("value") or ""
+        assert want.startswith(seen), f"{name} left order after {len(seen)} chars: {seen!r}"
+        if seen == want:
+            return seen
+        time.sleep(0.05)
+    return seen
+
+
 def test_an_app_opens_on_an_agent_workspace_and_is_driven_unseen(live):
     addr = live["open"]("Agree:CHK", "Name", title="hypranium-bg-one")
     client = srv._resolve_window(addr)
@@ -143,7 +162,8 @@ def test_a_long_text_arrives_whole_and_in_order_across_batches(live):
     assert len(text) > 2 * hyprctl.KEYS_PER_BATCH
     out = str(srv.keyboard("type", text=text, window=addr))
     assert "sendshortcut" in out and f"{len(text)} keys" in out, out
-    assert _control(addr, "City").get("value") == text, out
+    got = _settled(addr, "City", text)
+    assert got == text, out
     assert _seat() == live["before"], _MOVED
 
 
