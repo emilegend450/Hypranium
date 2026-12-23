@@ -78,6 +78,20 @@ def fake_outputs(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def fake_host_wayland(monkeypatch, tmp_path):
+    """A host Wayland session for the nested window to be drawn in, unless a
+    test says otherwise. Both nested modes need one (a compositor with no
+    DRM device has no allocator without it), so without this fixture a test
+    that starts a session would pass only on a machine that happens to run
+    one. Tests of the refusal delete WAYLAND_DISPLAY themselves."""
+    host = tmp_path / "host"
+    host.mkdir(exist_ok=True)
+    (host / "wayland-0").touch()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(host))
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+
+
+@pytest.fixture(autouse=True)
 def fake_host_session(monkeypatch):
     """The host Hyprland around a hidden desktop: one aquamarine window (the
     nested compositor's), a host active window, and recorded host calls.
@@ -472,11 +486,7 @@ def test_host_env_puts_the_host_variables_back_and_restores_the_nested_ones(
 
 
 def test_a_start_whose_window_is_never_parked_is_torn_down(tmp_path, monkeypatch, spawned):
-    host = tmp_path / "host"
-    host.mkdir()
-    (host / "wayland-0").touch()
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(host))
-    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    host = tmp_path / "host"  # the fake host session's runtime dir
     monkeypatch.setattr(session, "_PARK_TIMEOUT", 0.05)
     monkeypatch.setattr(session, "_PARK_POLL", 0.005)
     monkeypatch.setattr(session.NestedSession, "_host_query",
