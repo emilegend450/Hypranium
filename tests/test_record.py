@@ -424,3 +424,20 @@ def test_screen_record_notes_its_action_on_the_feed(monkeypatch):
     monkeypatch.setattr(srv.record, "start", lambda **kw: {"recording": True})
     srv.screen_record("start")
     assert noted == [True]
+
+
+def test_an_orphan_that_cannot_be_signalled_is_kept_for_retry(tmp_path, monkeypatch):
+    runtime = tmp_path / "rec"
+    runtime.mkdir()
+    marker = runtime / "rec-1.mp4.rec"
+    marker.write_text("4242")
+    proc_root = tmp_path / "proc"
+    (proc_root / "4242").mkdir(parents=True)
+    (proc_root / "4242" / "cmdline").write_bytes(b"wf-recorder\0-f\0/tmp/rec/rec-1.mp4\0")
+
+    def denied(pid, sig):
+        raise PermissionError(pid, "denied")
+
+    monkeypatch.setattr(record.os, "kill", denied)
+    assert record._clean_orphans(runtime, proc_root) == []
+    assert marker.exists()  # not forgotten: the next start tries again

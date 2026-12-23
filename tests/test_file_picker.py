@@ -230,3 +230,10 @@ def test_a_chooser_that_stays_open_is_reported(chooser):
     assert "still open" in out["detail"]
 
 
+
+
+def test_an_unreadable_chooser_before_anything_is_refused(chooser):
+    chooser["modal_unreadable_after"] = 0  # the very first read of the chooser fails
+    with pytest.raises(srv.a11y.A11yError, match="could not be read"):
+        srv.file_picker(PATH, must_exist=False)
+    assert chooser["set"] == [] and chooser["shortcuts"] == []

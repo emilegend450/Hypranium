@@ -120,9 +120,11 @@ def _clean_orphans(directory: Path, proc_root: Path = Path("/proc")) -> list[int
             continue
         name = marker.name.removesuffix(".rec").encode()
         if b"wf-recorder" in cmdline and name in cmdline:
-            with contextlib.suppress(OSError):
+            try:
                 os.kill(pid, signal.SIGINT)
-                signalled.append(pid)
+            except OSError:
+                continue  # keep the marker: an orphan not signalled is retried next start
+            signalled.append(pid)
         marker.unlink(missing_ok=True)
     return signalled
 
