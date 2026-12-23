@@ -82,7 +82,10 @@ reads the ownership token below from this README.
 <verb>` runs one tool as a shell command (`hypranium --help` lists them).
 A nested session (the default) starts its own Hyprland desktop, so nothing
 the agent does touches your cursor, focus or workspace; `HYPRANIUM_SESSION=live`
-attaches to the desktop you are looking at instead.
+attaches to the desktop you are looking at instead. On a multi-seat
+compositor, `HYPRANIUM_SEAT` names the seat the virtual pointer and keyboard
+are created on (unset: the compositor's default seat; the old `HYPRUSE_SEAT`
+is still accepted).
 
 ## Waybar
 

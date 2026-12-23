@@ -110,6 +110,11 @@ HYPRANIUM_AUTH_GUARD, HYPRANIUM_STRICT, HYPRANIUM_MARK, HYPRANIUM_JOURNAL,
 HYPRANIUM_DRYRUN, HYPRANIUM_BACKGROUND, HYPRANIUM_AGENT_WORKSPACES and
 HYPRANIUM_AGENT_FILL are the owner's settings; no flag changes them.
 
+**The seat.** HYPRANIUM_SEAT names the wl_seat the virtual pointer and keyboard
+are created on when a compositor advertises several (unset: its default seat;
+the old HYPRUSE_SEAT is accepted as a fallback). On stock Hyprland there is one
+seat, so it changes nothing.
+
 **Bounds.** `wait_for --timeout` 1-60 s, `launch --wait` 1-30 s, `sequence`
 20 steps and 30 s total, so every verb returns well inside a 120 s shell
 timeout. hypranium never prompts, pages or colors.

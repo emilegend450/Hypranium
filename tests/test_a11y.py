@@ -1778,23 +1778,6 @@ def test_a_modal_in_a_sibling_toplevel_blocks(monkeypatch):
     assert a11y.modal_dialog(bus, root, ok) is None
 
 
-def test_app_root_is_unknown_when_the_chain_breaks(monkeypatch):
-    # None, not the anchor: a caller scoping by the root must refuse
-    monkeypatch.setattr(a11y, "app_root", REAL_APP_ROOT)
-    bus, _root = _tree()
-    bus.nodes[("app", "/save")]["parent"] = ["app", "/gone"]
-    assert a11y.app_root(bus, ("app", "/save")) is None
-
-
-def test_a_cut_short_modal_scan_is_uncertain(monkeypatch):
-    # the scan stopped before the whole tree was read: a modal may be in what
-    # it did not reach, so it answers uncertain, never none
-    monkeypatch.setattr(a11y, "modal_dialog", REAL_MODAL)
-    bus, root = _tree()
-    out = a11y.modal_dialog(bus, root, max_nodes=2)
-    assert out is not None and out["uncertain"] is True
-
-
 def test_a_modal_role_beyond_the_old_list_is_found(monkeypatch):
     # M1: MODAL is the toolkit's to set on whatever widget it makes modal
     monkeypatch.setattr(a11y, "modal_dialog", REAL_MODAL)

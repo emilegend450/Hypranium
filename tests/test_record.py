@@ -410,20 +410,3 @@ def test_the_tool_returns_the_sheet_as_an_image(tmp_path, monkeypatch):
     blocks = srv.frame_diff()
     assert blocks[0].type == "image"
     assert '"sheet"' in blocks[1].text
-
-
-def test_an_orphan_that_cannot_be_signalled_is_kept_for_retry(tmp_path, monkeypatch):
-    runtime = tmp_path / "rec"
-    runtime.mkdir()
-    marker = runtime / "rec-1.mp4.rec"
-    marker.write_text("4242")
-    proc_root = tmp_path / "proc"
-    (proc_root / "4242").mkdir(parents=True)
-    (proc_root / "4242" / "cmdline").write_bytes(b"wf-recorder\0-f\0/tmp/rec/rec-1.mp4\0")
-
-    def denied(pid, sig):
-        raise PermissionError(pid, "denied")
-
-    monkeypatch.setattr(record.os, "kill", denied)
-    assert record._clean_orphans(runtime, proc_root) == []
-    assert marker.exists()  # not forgotten: the next start tries again

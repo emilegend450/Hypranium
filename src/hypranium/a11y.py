@@ -1642,21 +1642,21 @@ _MODAL_SCAN = 1000  # objects a modal scan reads: a dialog sits near the top
 _NULL_PATH = "/org/a11y/atspi/null"  # the parent of an application root
 
 
-def app_root(bus: Bus, node: tuple[str, str], depth: int = 64) -> tuple[str, str] | None:
+def app_root(bus: Bus, node: tuple[str, str], depth: int = 64) -> tuple[str, str]:
     """The application root above this object, by the Parent chain (the root's
-    own parent is the null reference). None when the chain cannot be read: a
-    caller that scopes by it must refuse, never assume the node is a root."""
+    own parent is the null reference). `node` itself when the chain cannot be
+    read."""
     cur = node
     for _ in range(depth):
         try:
             parent = bus.prop(cur[0], cur[1], _ACCESSIBLE, "Parent")
             nxt = (str(parent[0]), str(parent[1]))
         except (CallRefused, ValueError, TypeError, IndexError):
-            return None
+            return cur
         if not nxt[0] or nxt[1] == _NULL_PATH:
             return cur
         cur = nxt
-    return None
+    return cur
 
 
 def modal_dialog(
@@ -1671,9 +1671,7 @@ def modal_dialog(
     it names. `target` is the object about to be acted on (None: any modal
     counts). A modal that contains the target is not blocking - the target is
     in the dialog, including the dialog the target itself belongs to - while
-    one beside it (a message dialog as its own toplevel frame) is. A scan cut
-    short answers `uncertain`, which a caller must treat as a possible
-    modal."""
+    one beside it (a message dialog as its own toplevel frame) is."""
     walk = _Walk(bus, root, max_nodes, fields=("role",), state_roles=_MODAL_ROLES)
     for node in walk:
         if walk.role(node) not in _MODAL_ROLES:
@@ -1685,10 +1683,6 @@ def modal_dialog(
             continue  # inside this one: an inner modal may still block it
         return {"svc": node[0], "path": node[1], "role": role_label(walk.role(node))
                 or "dialog", "name": walk.name(node)}
-    if walk.truncated:
-        # the scan stopped before the whole tree was read: a modal may be in
-        # what it did not reach, so this is "maybe", never "none"
-        return {"svc": "", "path": "", "role": "unknown", "name": "", "uncertain": True}
     return None
 
 

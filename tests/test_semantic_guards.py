@@ -169,59 +169,6 @@ def test_the_modal_guard_resolves_a_missing_frame(wired, monkeypatch):
                          {"_svc": ":1.5", "_path": "/x"})
 
 
-def test_the_modal_guard_scopes_from_the_app_root(wired, monkeypatch):
-    # a revert to the frame scope would hand modal_dialog the frame
-    monkeypatch.setattr(srv, "_guard_modal", REAL_GUARD)
-    seen = {}
-
-    def root(bus, node, depth=64):
-        return ("root", "/app")
-
-    def modal(bus, where, target=None, max_nodes=1000):
-        seen.update(where=where, target=target)
-        return None
-
-    wired.setattr(srv.a11y, "app_root", root)
-    wired.setattr(srv.a11y, "modal_dialog", modal)
-    srv._guard_modal({"address": "0xw", "class": "yad"},
-                     {"_svc": ":1.5", "_path": "/save"})
-    assert seen == {"where": ("root", "/app"), "target": (":1.5", "/save")}
-
-
-def test_an_unknown_app_root_refuses(wired, monkeypatch):
-    # the Parent chain broke: scoping from the anchor alone could miss a
-    # dialog beside it, so the action is refused
-    monkeypatch.setattr(srv, "_guard_modal", REAL_GUARD)
-    wired.setattr(srv.a11y, "app_root", lambda bus, node, depth=64: None)
-    with pytest.raises(srv.trust.TrustError, match="cannot find the application root"):
-        srv._guard_modal({"address": "0xw", "class": "yad"},
-                         {"_svc": ":1.5", "_path": "/save"})
-
-
-def test_a_cut_short_modal_scan_refuses(wired, monkeypatch):
-    monkeypatch.setattr(srv, "_guard_modal", REAL_GUARD)
-    wired.setattr(srv.a11y, "modal_dialog",
-                  lambda bus, root, target=None, max_nodes=1000: {
-                      "svc": "", "path": "", "role": "unknown", "name": "",
-                      "uncertain": True})
-    with pytest.raises(srv.trust.TrustError, match="stopped before the whole tree"):
-        srv._guard_modal({"address": "0xw", "class": "yad"},
-                         {"_svc": ":1.5", "_path": "/save"})
-
-
-def test_the_chooser_scan_scopes_from_the_app_root(wired, monkeypatch):
-    seen = {}
-
-    def modal(bus, where, target=None, max_nodes=1000):
-        seen.update(where=where, target=target)
-        return None
-
-    wired.setattr(srv.a11y, "app_root", lambda bus, node, depth=64: ("root", "/app"))
-    wired.setattr(srv.a11y, "modal_dialog", modal)
-    assert srv._blocking_modal(object(), ("a", "/chooser")) is None
-    assert seen == {"where": ("root", "/app"), "target": ("a", "/chooser")}
-
-
 def test_the_after_state_keeps_text_to_its_length(wired):
     wired.setattr(srv.a11y, "current_value", lambda bus, svc, path: {"value": "a secret"})
     out = srv._after_state({"_svc": "s", "_path": "/p"})

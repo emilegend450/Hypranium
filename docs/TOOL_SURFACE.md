@@ -34,8 +34,10 @@ Tools beyond the table (from the hypruse base or later milestones):
 (M2), `window_layout` and `region_changed` (M5), plus the opt-in
 `clipboard_io`.
 
-Read-only mode (`HYPRANIUM_READONLY=1`) keeps the observation tools:
-`desktop_state`, `window_layout`, `screen_shot`, `screen_zoom`,
-`region_changed`, `frame_diff`, `text_find`, `ui_tree`, `ui_find`, `marks`,
-`binds`, `ui_wait`, `assert_state`, `health_check`, `session_status` - the same
-list `server.json` documents.
+Read-only mode (`HYPRANIUM_READONLY=1`) registers the observation tools and
+the browser tools' observation subset: `desktop_state`, `window_layout`,
+`screen_shot`, `screen_zoom`, `region_changed`, `frame_diff`, `text_find`,
+`ui_tree`, `ui_find`, `marks`, `binds`, `ui_wait`, `assert_state`,
+`health_check`, `session_status`, `browser_act`, `browser_eval` - the same
+list `server.json` documents. `browser_act` and `browser_eval` refuse their
+acting actions themselves in this mode.

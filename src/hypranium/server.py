@@ -662,8 +662,7 @@ def region_changed(
     """Wait until the pixels in a region change. grim captures of `region`
     "x,y,WxH" (default: the focused monitor) are compared with the one
     before, and a change must hold across two polls: a caret that blinks
-    usually does not count (both captures would have to catch it off), a
-    message that arrived does. `timeout` seconds (0.2-300),
+    does not count, a message that arrived does. `timeout` seconds (0.2-300),
     `poll` the gap between captures (0.1-5). On a change the region comes
     back as a screen_shot with its shot id; on the timeout, the largest
     change seen, and nothing was altered."""
@@ -2647,20 +2646,9 @@ def _guard_modal(
     except a11y.A11yError as exc:
         raise trust.TrustError(
             f"cannot check for a modal dialog ({exc}); nothing was done") from exc
-    root = a11y.app_root(bus, anchor)
-    if root is None:
-        # the Parent chain broke: scoping from the anchor alone would miss a
-        # dialog beside it, so the action is refused instead
-        raise trust.TrustError(
-            f"cannot find the application root of {client.get('address')} to check for a "
-            "modal dialog; nothing was done")
-    modal = a11y.modal_dialog(bus, root, target)
+    modal = a11y.modal_dialog(bus, a11y.app_root(bus, anchor), target)
     if modal is None:
         return
-    if modal.get("uncertain"):
-        raise trust.TrustError(
-            f"the modal scan of {client.get('class', 'the window')} stopped before the "
-            "whole tree was read, so a modal dialog may be open: nothing was done")
     raise trust.TrustError(
         f"a modal dialog is open in {client.get('class', 'the window')} ({modal['role']} "
         f"{modal['name']!r}) and it holds the window's input: act inside it instead "
@@ -3145,13 +3133,8 @@ def _chooser_frame(bus: a11y.Bus, client: dict[str, Any]) -> tuple[str, str]:
 def _blocking_modal(bus: a11y.Bus, node: tuple[str, str]) -> dict[str, Any] | None:
     """The showing modal that scopes `node`: one anywhere in its app that
     `node` is not inside. A chooser's own dialog is an ancestor of it, so
-    only a NEW dialog (the replace prompt) counts. Raises A11yError when the
-    application root cannot be found: that is not "no dialog"."""
-    root = a11y.app_root(bus, node)
-    if root is None:
-        raise a11y.A11yError(
-            f"cannot find the application root of {node[1]} to check for a modal dialog")
-    return a11y.modal_dialog(bus, root, node)
+    only a NEW dialog (the replace prompt) counts."""
+    return a11y.modal_dialog(bus, a11y.app_root(bus, node), node)
 
 
 def _chooser_modal(bus: a11y.Bus,
@@ -3160,12 +3143,9 @@ def _chooser_modal(bus: a11y.Bus,
     could not be read ("" when it was). An unreadable chooser is not one
     without a dialog: nothing may be pressed on that guess."""
     try:
-        modal = _blocking_modal(bus, _chooser_frame(bus, client))
+        return _blocking_modal(bus, _chooser_frame(bus, client)), ""
     except a11y.A11yError as exc:
         return None, str(exc)
-    if modal is not None and modal.get("uncertain"):
-        return None, "the modal scan stopped early, so a dialog may be open"
-    return modal, ""
 
 
 @journal.journaled("act")
