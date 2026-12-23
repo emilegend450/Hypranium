@@ -401,3 +401,88 @@ Orchestrator recovery map. Subagent hard limit: 10 for the whole build.
 - 2026-12-22: C5 one-liner done: 4c08128 (RFC 6455 §5.7 mask vector pinned; only his test suite: 2796 passed / 5 skipped, ruff clean). Waiting on W1's env-docs test, then final detector + suite + push + CI.
 - 2026-12-22: W1 one-liner done: e102ab8 (AST test: every HYPRANIUM_* read via env.get/env.flag is documented in server.json; sentinel set guards a broken extractor; 2797 passed / 5 skipped, ruff clean).
 - 2026-12-22: FINAL GATE PASSED - detector: no real work lost (only c2e306c's own superseded stale lines remain flagged); suite 2797 passed / 5 skipped; ruff clean; pushed e102ab8 (1af7f05..e102ab8); CI on e102ab8: ci success, hyprland-integration success. The verification loop is CLEAN; nothing pushed beyond the owner's request, no open items.
+- 2026-12-22: OWNER IS NOW IN A REAL HYPRLAND SESSION (0.53.3, old hyprlang dialect, 1 monitor 2240x1400, wayland-1). Env: grim (PNG only - jpeg disabled in Ubuntu's build), tesseract, jq present; wtype, wf-recorder, ImageMagick, Lua MISSING. Owner lifted the subagent limit and allowed clean sessions. Ruling: two clean sessions dispatched - live e2e+background suites (owns the seat, serialized) and a visible nested-window test (hidden mode NEVER tested while the owner is live: unverified DRM contention risk). Doctor: session/events/pointer/AT-SPI/OCR ok; deps fail on wtype; screenshot check fails on grim jpeg.
+- 2026-12-22: Live e2e first run: 9 passed, 5 failed (all `ScreenshotError: grim failed: jpeg
+  support disabled`), 1 skipped (yad); background: 5 skipped (yad). Owner installed yad, wtype,
+  wf-recorder, imagemagick, lua5.4. Grim fix done: 950daa1 (refused format remembered, PNG floor,
+  wake() routed) - live e2e now 15 passed, 0 failed. New finding: tests/test_nested.py is
+  host-session-dependent (21 failures with a live host session, KeyError 'env' in fake Popen;
+  green in CI only because no host session) - queued to the nested session.
+- 2026-12-22: First real nested test (visible mode only): start FAILED as shipped - CRITICAL:
+  runtime dir /tmp/hypranium-nested-XXXXXXXX + 61-char signature = 110-byte socket path over the
+  107 limit; Hyprland binds a truncated `.socket.s`, discovery times out. With a short path it
+  starts in 0.3-0.6s. Inside: monitors WAYLAND-1, app launch, grim capture all PASS; host seat not
+  stolen PASS; teardown clean PASS; desktop_resize refuses with a window open PASS, but without
+  windows it can never verify in nested-window (output follows the host window) and tears the
+  session down. Fix round sent to the nested session.
+- 2026-12-22: Nested live fix done: aa07c43 (short `hpn-` runtime prefix sized for the worst-case
+  socket path, honest truncated-socket error, resize refused in nested-window without teardown,
+  no_installed_compositor fixture for host-dependent tests). Live re-test (visible mode):
+  ALL PASS - start 0.62s, WAYLAND-1, zenity listed, PNG capture, host cursor unchanged, resize
+  refused with session alive, teardown clean. Pushed 9e13871..aa07c43.
+  Next live runs dispatched: unit suite in the live env (Lua/ImageMagick now present) and the
+  background suite with yad.
+- 2026-12-22: Live unit suite in the owner's session: 2809 passed, 0 failed, 0 skipped (Lua,
+  ImageMagick, tesseract, yad, ffmpeg, xkb gates all cleared). Background suite: run 1 had 2
+  failures + 2 teardown errors from the owner moving the mouse (environment); clean rerun 4
+  passed, 1 failed - a TEST race (value read right after async sendshortcut; product converges
+  to 153 chars in ~1s). Test fix dispatched to the e2e session.
+- 2026-12-22: Live checklist part 1 (real Hyprland 0.53.3): ALL PASS - text_find OCR (96%
+  confidence, coords cross-checked pixel-exact), region_changed (change + timeout exit 4),
+  screen_record + frame_diff (contact sheet, duplicates measured), window_layout (rects exact
+  vs hyprctl). Seat restored unchanged. Notes: doctor in nested-default fails only because /tmp
+  is a full tmpfs (environment); screen_record state is per-process by design. Part 2 dispatched
+  (file_picker, indicator, panic stop, browser status, a11y).
+- 2026-12-22: Live checklist part 2: indicator + Waybar render + nested suppression PASS, panic
+  stop PASS (beacon cleared, process dead), browser status read-only PASS (bridge not installed),
+  a11y on/off + GTK tree PASS. TWO REAL BUGS: F1 - the portal chooser's OK button is not in
+  CONFIRM_NAMES (a11y.py:1752-1755) so file_picker fills but never confirms (a second Return
+  closes it); F2 - the replace-file prompt is a separate floating portal window that
+  _chooser_modal cannot see (server.py:3201-3212, 3343-3350), so it is not reported as
+  follow_up_dialog (safety held: nothing answered, file unchanged). Fix round dispatched.
+- 2026-12-22: Live checklist part 3: nearly all PASS (desktop, screenshot, zoom, ui, binds, marks,
+  text_find --exact, window_layout --json, pointer move/click/scroll, key type unicode + combo,
+  clipboard, window_act, workspace_act, app_launch, ui_act guarded, marks cross-process, sequence,
+  use_bind, wait_for, assert_state). Seat restored. 1 REAL BUG: click_ui --mark 0 is treated as
+  absent (server.py:2428, :2441 - falsy checks) and the error blames the args; fix dispatched.
+  ENVIRONMENT: plain doctor (nested default) still dies on this machine's full /tmp
+  (crash-report mkdir), live mode is fully green.
+- 2026-12-22: Owner rebooted; resumed. CI on 61edc8f: both workflows success. Owner hands
+  full control for a thorough live program. Dispatched in parallel: (A) full live suite rerun
+  (unit + e2e + background on the real seat), (B) FIRST hidden nested-mode test, DRM-guarded
+  (AQ_DRM_DEVICES=render node + AQ_NO_KMS_REQUIREMENT=1 so the nested compositor cannot modeset
+  the host display, hard 120s timeout, host session verified before/after).
+- 2026-12-23: Full live rerun: unit 2820 passed / e2e 15 passed / background 4 passed + 1
+  environment failure (an apport crash dialog from the concurrent hidden-mode probe stole focus).
+- 2026-12-23: Hidden nested mode could never start on a normal desktop (headless backend has no
+  allocator -> CBackend::create failed, SIGABRT). Redesigned and fixed: 2f21d65 - hidden uses the
+  proven Wayland-backend session and parks the host window on special:hypranium-nested via the
+  HOST IPC (host env restored, focus restored only if mapping changed), plus render_unfocused so
+  frames keep flowing while parked (a deviation the live run forced). LIVE PASS: start/stop/resize
+  hidden, host active window/workspace/cursor unchanged throughout, clean teardown. 2831 passed.
+  PRD §6 still says "headless virtual output" - needs an owner-facing note.
+- 2026-12-23: Trust-layer matrix live test dispatched (READONLY, DRYRUN, MARK, JOURNAL redaction,
+  CONFINE, AUTH_GUARD, STRICT seat, HYPRUSE_ fallback).
+- 2026-12-23: Trust-layer matrix live: 8/8 PASS (READONLY refuses acting / allows observing;
+  DRYRUN plans and changes nothing; MARK notice visible + marks; JOURNAL redacts text to digest,
+  opt-in text; CONFINE in/out scope + fail-closed malformed; AUTH_GUARD password never read back,
+  strict refuses typing; STRICT seat-moved refusal then baseline restore; HYPRUSE_ fallback).
+  Seat restored. No bugs. Chrome a11y scratch-profile test dispatched next.
+- 2026-12-23: Chrome a11y scratch-profile live test: PASS. With --force-renderer-accessibility
+  the tree exposes button "Approve" and entry "City" (ui and ui_find by role); without it the
+  tool honestly names the flag (+ the a11y switch when off). Scratch profiles removed, a11y
+  switch restored, owner's Chrome/flags untouched. Nuance: ui_find on a tree-less window lacks
+  the hint - small final round dispatched (hint + PRD §6 hidden-mode wording).
+- 2026-12-23: Final polish done: 7c0068d (Chromium flag hint reused by ui/ui_find/wait_for/_tree_frame,
+  only when a tree read finds no tree; PRD §6 updated to the parked-host-window hidden mode, marked
+  for owner review). Pushed 61edc8f..7c0068d.
+- 2026-12-23: CI on 7c0068d: ci FAILED (7 test_nested.py failures - the hidden-mode parking
+  precondition needs a host WAYLAND_DISPLAY the runner lacks; tests only passed locally because
+  the owner session has one), hyprland-integration success. Test-hermeticity fix dispatched to
+  the hidden-mode session. Final live triple-run also dispatched at 7c0068d.
+- 2026-12-23: Final live verification at 7c0068d: unit 2837 PASS, e2e 15 PASS, background 5 PASS,
+  hidden-mode smoke PASS, seat identical. CI test-hermeticity fix e4b0b65 (fake host Wayland in
+  test_nested.py; hermetic run 63 passed where it reproduced 7 failures). Pushed
+  7c0068d..e4b0b65; CI on e4b0b65: ci success, hyprland-integration success. PROGRAM CLOSED:
+  every suite, mode and trust layer tested live; open items are owner decisions only
+  (browser extension install, owner's Chrome flag, hidden mode requires a Hyprland host).
