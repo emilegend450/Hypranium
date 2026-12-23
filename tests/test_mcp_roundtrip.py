@@ -100,7 +100,9 @@ def test_screenshot_roundtrip_file_mode():
     assert any("screenshot saved" in t for t in texts)
     path = texts[0].split()[-1]  # path is the final token, nothing after it
     with open(path, "rb") as f:
-        assert f.read(3) == JPEG_MAGIC
+        head = f.read(8)
+    # the default is fast JPEG, PNG where grim is built without it
+    assert head == PNG_MAGIC or head[:3] == JPEG_MAGIC
 
 
 @needs_hyprland
@@ -143,7 +145,9 @@ def test_zoom_roundtrip_file_mode():
     assert abs(meta["image"][1] - 360 * meta["scale"]) <= 2
     path = texts[0].split()[-1]
     with open(path, "rb") as f:
-        assert f.read(3) == JPEG_MAGIC
+        head = f.read(8)
+    # the default is fast JPEG, PNG where grim is built without it
+    assert head == PNG_MAGIC or head[:3] == JPEG_MAGIC
 
 
 needs_yad = pytest.mark.skipif(shutil.which("yad") is None, reason="yad not installed")

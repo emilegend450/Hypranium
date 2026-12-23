@@ -104,7 +104,8 @@ def test_screenshot_per_monitor_maps_back():
 @needs_hyprland
 def test_screenshot_live_monitor_and_region():
     img, meta = screenshot.capture()
-    assert _is_image(img) and meta["format"] == "jpeg"  # default is fast JPEG
+    # the default is fast JPEG, or PNG where grim is built without it
+    assert _is_image(img) and meta["format"] in ("jpeg", "png")
     assert meta["target"] == "monitor"
     img2, meta2 = screenshot.capture(region="50,50,120x80")
     assert _is_image(img2)

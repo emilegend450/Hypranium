@@ -415,6 +415,27 @@ def test_a_missing_grim_is_reported_as_missing(monkeypatch):
         screenshot.capture(window="0xb")
 
 
+def test_wake_uses_a_format_grim_has(monkeypatch):
+    # Ubuntu's grim has no JPEG: wake must still capture (PNG), not return
+    # False and leave a starved window cold
+    monkeypatch.setattr(screenshot, "_UNSUPPORTED_FORMATS", set())
+    calls = []
+
+    def grim(args):
+        fmt = "jpeg" if "-t" in args else "png"
+        calls.append(fmt)
+        if fmt == "jpeg":
+            raise screenshot.ScreenshotError("grim failed: jpeg support disabled")
+        return b"x"
+
+    monkeypatch.setattr(screenshot, "_grim", grim)
+    assert screenshot.wake({"stableId": "0x1"}) is True
+    assert calls == ["jpeg", "png"]
+    calls.clear()
+    assert screenshot.wake({"stableId": "0x1"}) is True
+    assert calls == ["png"]  # remembered: no second JPEG attempt
+
+
 def test_a_hidden_window_caught_mid_animation_is_retried(monkeypatch):
     sizes = iter([(812, 610), (800, 600)])  # first frame mid-resize, then settled
     monkeypatch.setattr(screenshot.time, "sleep", lambda s: None)

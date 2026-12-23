@@ -107,6 +107,36 @@ def _grim(args: list[str]) -> bytes:
     return proc.stdout
 
 
+# Image formats grim refused, remembered for the process: a build can leave a
+# codec out (Ubuntu's grim has no JPEG). PNG needs only zlib and is always
+# built, so it is the floor every capture can fall back to.
+_UNSUPPORTED_FORMATS: set[str] = set()
+
+
+def _format_refused(fmt: str, err: str) -> bool:
+    """Whether grim's failure says its build cannot write `fmt` - it prints
+    'jpeg support disabled' - which no retry or rescale can fix, while any
+    other failure is the capture's own."""
+    e = err.lower()
+    return f"{fmt} support" in e or f"{fmt} not supported" in e or f"unsupported {fmt}" in e
+
+
+def _grim_as(args: list[str], fmt: str, quality: int | None = None) -> tuple[bytes, str]:
+    """_grim for one capture in `fmt`, and the format it was written in: a
+    format this grim's build lacks is remembered (it says so) and the same
+    capture taken as PNG instead."""
+    if fmt == "png" or fmt in _UNSUPPORTED_FORMATS:
+        return _grim(args), "png"
+    try:
+        extra = ["-t", fmt] + (["-q", str(quality)] if quality is not None else [])
+        return _grim([*extra, *args]), fmt
+    except ScreenshotError as exc:
+        if not _format_refused(fmt, str(exc)):
+            raise
+        _UNSUPPORTED_FORMATS.add(fmt)
+        return _grim(args), "png"
+
+
 def _fit_ladder(start_scale: float, lossless: bool = False) -> list[tuple[str, int | None, float]]:
     """(format, jpeg-quality, scale) attempts, best fidelity first, for
     fitting a byte budget.
@@ -153,15 +183,21 @@ def _grab_fitting(
     base_scale twice on any scaled monitor and desync the metadata.
     That holds for -g and -o; a -T capture scales the window's own
     buffer instead, so _grab_toplevel passes base_scale 1.0."""
+    seen_png: set[float] = set()  # a scale is captured as PNG once
     for fmt, quality, s in _fit_ladder(start_scale, lossless):
+        if fmt in _UNSUPPORTED_FORMATS:
+            fmt, quality = "png", None  # this grim cannot write it
+        if fmt == "png" and s in seen_png:
+            continue
         args = [*_scale_args(s, base_scale), *base_args]
-        if fmt == "jpeg":
-            args = ["-t", "jpeg", "-q", str(quality), *args]
-        data = _grim(args)
+        data, used = _grim_as(args, fmt, quality)
+        if used == "png":
+            seen_png.add(s)
         if max_bytes is None or len(data) <= max_bytes:
-            return data, fmt, s
+            return data, used, s
+    formats = "PNG" if "jpeg" in _UNSUPPORTED_FORMATS else "JPEG"
     raise ScreenshotError(
-        f"even a downscaled JPEG exceeds the {max_bytes}-byte result budget; "
+        f"even a downscaled {formats} exceeds the {max_bytes}-byte result budget; "
         "capture a window or region instead of the whole monitor"
     )
 
@@ -305,7 +341,9 @@ def wake(c: dict[str, Any]) -> bool:
     if not toplevel or trust.session_locked():
         return False
     try:
-        _grim(["-t", "jpeg", "-T", str(toplevel)])
+        # JPEG when this grim has it (fast, and the image is thrown away),
+        # PNG when its build does not
+        _grim_as(["-T", str(toplevel)], "jpeg")
     except ScreenshotError:
         return False
     return True
@@ -516,7 +554,8 @@ def capture(
     scale; `max_edge` caps the output's long edge (so the API never
     downscales it under the model); `max_bytes` fits a transport budget by
     degrading format before resolution. The default format is JPEG q90
-    (fast, small, reads UI text well); `lossless` leads with PNG instead.
+    (fast, small, reads UI text well), or PNG when this grim's build has no
+    JPEG; `lossless` leads with PNG instead.
     Any applied downscale is folded into the metadata `scale`, so the
     pixel→global mapping stays exact."""
     if window and region:

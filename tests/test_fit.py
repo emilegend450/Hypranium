@@ -98,6 +98,57 @@ def test_errors_when_nothing_fits(monkeypatch):
         screenshot._grab_fitting(["-o", "eDP-1"], 1.0, 700_000)
 
 
+def test_a_grim_built_without_jpeg_falls_back_to_png(monkeypatch):
+    # Ubuntu's grim is built without the JPEG codec and refuses with
+    # "jpeg support disabled": the ladder drops JPEG and keeps PNG
+    monkeypatch.setattr(screenshot, "_UNSUPPORTED_FORMATS", set())
+    calls = []
+
+    def grim(args):
+        fmt = "jpeg" if "-t" in args and args[args.index("-t") + 1] == "jpeg" else "png"
+        calls.append(fmt)
+        if fmt == "jpeg":
+            raise screenshot.ScreenshotError("grim failed: jpeg support disabled")
+        return b"x" * 100
+
+    monkeypatch.setattr(screenshot, "_grim", grim)
+    data, fmt, applied = screenshot._grab_fitting(["-o", "eDP-1"], 1.0, 700_000)
+    assert (fmt, applied, len(data)) == ("png", 1.0, 100)
+    assert calls == ["jpeg", "png"]  # it found out once, then took the floor
+    # remembered: the next capture asks for no JPEG at all
+    calls.clear()
+    screenshot._grab_fitting(["-o", "eDP-1"], 1.0, 700_000)
+    assert calls == ["png"]
+
+
+def test_a_grim_without_jpeg_still_downscales_png(monkeypatch):
+    # the JPEG rungs become PNG at their own scales, not one failed retry each
+    monkeypatch.setattr(screenshot, "_UNSUPPORTED_FORMATS", {"jpeg"})
+    scales = []
+
+    def grim(args):
+        s = args[args.index("-s") + 1] if "-s" in args else None
+        scales.append(s)
+        return b"x" * (900_000 if s is None else 100)
+
+    monkeypatch.setattr(screenshot, "_grim", grim)
+    _, fmt, applied = screenshot._grab_fitting(["-o", "eDP-1"], 1.0, 700_000)
+    assert (fmt, applied) == ("png", 0.75)
+    assert scales == [None, "0.75"]
+
+
+def test_a_capture_failure_is_not_a_format_fallback(monkeypatch):
+    monkeypatch.setattr(screenshot, "_UNSUPPORTED_FORMATS", set())
+
+    def grim(args):
+        raise screenshot.ScreenshotError("grim failed: cannot find output")
+
+    monkeypatch.setattr(screenshot, "_grim", grim)
+    with pytest.raises(screenshot.ScreenshotError, match="cannot find output"):
+        screenshot._grab_fitting(["-o", "eDP-1"], 1.0, 700_000)
+    assert not screenshot._UNSUPPORTED_FORMATS
+
+
 def test_no_budget_returns_default_jpeg(monkeypatch):
     fake = FakeGrim({("jpeg", 90, None): 50_000_000})
     monkeypatch.setattr(screenshot, "_grim", fake)
