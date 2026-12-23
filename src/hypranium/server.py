@@ -603,7 +603,26 @@ def text_find(
         result["note"] = meta["note"]
     return result
 
+def _acting(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Note the action on the kept feed as an acting tool starts, a step of
+    a sequence included (its steps call these same functions).
+
+    Defined this early so the first acting tools can use it: the feed
+    helpers it calls are resolved when the tool runs, not at import."""
+    @functools.wraps(fn)
+    def call(*args: Any, **kwargs: Any) -> Any:
+        before = _note_action()
+        try:
+            return fn(*args, **kwargs)
+        except BaseException:
+            _undo_action(before)
+            raise
+
+    return call
+
+
 @journal.journaled("act")
+@_acting
 def screen_record(
     action: RecordAction, path: str = "", target: RecordTarget = "screen",
     region: str = "", window: str = "",
@@ -1850,22 +1869,6 @@ def _undo_action(before: tuple[Any, set[int]]) -> None:
         _feed["mark"], _feed["used"] = before
 
 
-def _acting(fn: Callable[..., Any]) -> Callable[..., Any]:
-    """Note the action on the kept feed as an acting tool starts, a step of
-    a sequence included (its steps call these same functions)."""
-
-    @functools.wraps(fn)
-    def call(*args: Any, **kwargs: Any) -> Any:
-        before = _note_action()
-        try:
-            return fn(*args, **kwargs)
-        except BaseException:
-            _undo_action(before)
-            raise
-
-    return call
-
-
 def _wait_feed() -> tuple[events.EventFeed | None, int | None, set[int]]:
     """The kept feed, the number it stood at when the agent's last acting
     call started (None when there is no such call on this feed, or the feed
@@ -2871,6 +2874,12 @@ def _keyboard_in_background(
                     bg.refuse(_xwayland_keys(cls) + ", so the ctrl+l that shows its file "
                               "chooser's location field could land in the human's window")
                 if journal.dry_run():
+                    # LIMIT: what ctrl+l shows is only known after pressing
+                    # it, so the refusals that read the fields after it (a
+                    # password field among them, or the search field still
+                    # showing) are not rehearsed: the real call may refuse
+                    # after this plan. Pressing the key is the only way to
+                    # know, and a dry run must not.
                     return _acted(f"{_DRY} press ctrl+l in {cls} to show the location field "
                                   f"of its file chooser, then set that field to {len(body)} "
                                   "characters through the accessibility interface"
@@ -3216,6 +3225,11 @@ def file_picker(
             raise trust.TrustError(_xwayland_keys(cls) + ", so ctrl+L could land in the "
                                    "human's window")
         if journal.dry_run():
+            # LIMIT: what ctrl+L shows is only known after pressing it, so
+            # the refusals that read the fields after it (a password field,
+            # or no location field at all) are not rehearsed: the real call
+            # may refuse after this plan. Pressing the key is the only way
+            # to know, and a dry run must not.
             return {"dry_run": True, "path": path, "window": addr,
                     "detail": f"would press ctrl+L in {cls} to show its location field, "
                               f"then set it to {len(path)} characters, press Return and "

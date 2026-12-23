@@ -2280,3 +2280,13 @@ def test_a_scroll_aimed_at_the_humans_window_uses_the_pointer_at_its_middle(bars
 def test_window_is_only_for_a_scroll():
     with pytest.raises(ValueError, match="window= aims a scroll"):
         srv.pointer("click", x=1, y=1, window="0xa")
+
+
+def test_confinement_refuses_a_workspace_outside_the_scope(launch_fake, monkeypatch):
+    # an explicit workspace is held to the scope too, not only the automatic pick
+    monkeypatch.setenv("HYPRANIUM_CONFINE", "workspace:3,97")
+    with pytest.raises(srv.trust.TrustError, match="outside HYPRANIUM_CONFINE"):
+        srv.launch("foot", workspace="5")
+    assert launch_fake["rule"] is None  # nothing was dispatched
+    srv.launch("foot", workspace="97")  # inside the scope still opens
+    assert launch_fake["rule"] == "[workspace 97 silent]"

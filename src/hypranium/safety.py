@@ -22,19 +22,43 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import fcntl
 import json
 import os
 import re
 import signal
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 _state_path: Path | None = None
 _started: float = 0.0
 _cleanups: list[Callable[[], None]] = []
 _write_lock = threading.Lock()  # concurrent tool calls share one tmp file
+
+
+@contextlib.contextmanager
+def _cross_process_lock() -> Iterator[None]:
+    """Serialize the beacon's read-merge-write across processes: two servers
+    (a nested one beside a live one) share the file, and the threading lock
+    only orders calls inside one process - without this they can read the
+    same owners, merge, and write one over the other, dropping a pid until
+    the next touch.
+
+    A sibling `.lock` file, flocked. It is never removed: unlinking it would
+    let a third process lock a new inode while another still holds the old
+    one.
+    """
+    if _state_path is None:
+        yield
+        return
+    with open(_state_path.with_suffix(".lock"), "a+") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
 
 # last_action is interpolated from tool arguments BEFORE they are
 # validated, and beacon consumers (the Waybar module) re-embed it in
@@ -91,7 +115,7 @@ def _pids(data: dict) -> list[int]:
 def _write(payload: dict) -> None:
     if _state_path is None:
         return
-    with _write_lock:
+    with _write_lock, _cross_process_lock():
         # another server (a nested one beside a live one) may own the beacon
         # too: keep every owner, its pid first, so one server's exit or touch
         # never makes another invisible to `hypranium stop`
@@ -167,8 +191,10 @@ def shutdown() -> None:
             _cleanups.pop()()
     if _state_path is not None:
         # only our own pid leaves the beacon: another server sharing this
-        # runtime dir keeps it (and stays stoppable) after we go
-        with contextlib.suppress(OSError, ValueError, TypeError):
+        # runtime dir keeps it (and stays stoppable) after we go. The
+        # read-rewrite is under the cross-process lock, so it never races a
+        # touch from the other server.
+        with contextlib.suppress(OSError, ValueError, TypeError), _cross_process_lock():
             data = _beacon(_state_path)
             if data is not None:
                 left = [p for p in _pids(data) if p != os.getpid() and _alive(p)]

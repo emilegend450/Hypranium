@@ -138,3 +138,73 @@ def test_two_owners_share_the_beacon(tmp_path, monkeypatch):
     safety.shutdown()
     state = json.loads(path.read_text())
     assert state["pid"] == 4242 and state["pids"] == [4242]
+
+
+@pytest.mark.parametrize(("readonly", "dry"), [(True, False), (False, True), (False, False)])
+def test_marking_is_installed_only_when_it_may_change_the_config(
+    tmp_path, monkeypatch, readonly, dry
+):
+    # HYPRANIUM_MARK installs a runtime windowrule, a compositor config
+    # write: a read-only session and a dry run must not make it
+    from hypranium import server as srv
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(srv.session, "ensure_session_env", lambda: None)
+    monkeypatch.setattr(srv.mcp, "run", lambda: None)
+    monkeypatch.setattr(srv.sys, "argv", ["hypranium"])
+    monkeypatch.setattr(srv, "READONLY", readonly)
+    monkeypatch.setattr(srv.journal, "dry_run", lambda: dry)
+    calls = []
+    monkeypatch.setattr(srv.trust, "init_marking", lambda: calls.append(True))
+
+    class Pipe:
+        def isatty(self):
+            return False
+
+    monkeypatch.setattr(srv.sys, "stdin", Pipe())
+    srv.main()
+    assert calls == ([] if readonly or dry else [True])
+    safety.shutdown()
+
+
+_CHILD_TOUCH = """
+import sys
+from pathlib import Path
+from hypranium import safety
+
+safety._state_path = Path(sys.argv[1])
+safety._started = 1.0
+Path(sys.argv[2]).write_text("ready")  # the parent knows we are up
+safety.touch("child:click")  # then blocks on the cross-process lock
+"""
+
+
+def test_two_processes_merge_the_beacon_under_a_cross_process_lock(tmp_path, monkeypatch):
+    # two servers write one beacon (a nested one beside a live one): with
+    # only a per-process lock, both could read the same owners and one would
+    # write over the other, dropping a pid until the next touch
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(safety, "_armed", True)
+    safety.init()
+    path = safety.state_path()
+    ready = tmp_path / "ready"
+    src = Path(safety.__file__).resolve().parents[2] / "src"
+    with safety._cross_process_lock():  # this process holds the beacon lock
+        child = subprocess.Popen(
+            [sys.executable, "-c", _CHILD_TOUCH, str(path), str(ready)],
+            env={**os.environ, "PYTHONPATH": str(src)},
+        )
+        deadline = time.monotonic() + 30
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert ready.exists(), "the child never started"
+        time.sleep(0.3)  # it has reached the lock by now, and is blocked on it
+        assert json.loads(path.read_text())["pids"] == [os.getpid()]
+    assert child.wait(timeout=30) == 0
+    assert child.pid in json.loads(path.read_text())["pids"]
+    safety.shutdown()

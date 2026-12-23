@@ -410,3 +410,17 @@ def test_the_tool_returns_the_sheet_as_an_image(tmp_path, monkeypatch):
     blocks = srv.frame_diff()
     assert blocks[0].type == "image"
     assert '"sheet"' in blocks[1].text
+
+
+def test_screen_record_notes_its_action_on_the_feed(monkeypatch):
+    # @_acting: an acting call marks the kept event feed, so a later wait does
+    # not answer with what this call caused
+    from hypranium import server as srv
+
+    noted = []
+    monkeypatch.setattr(srv, "_note_action", lambda: noted.append(True) or (None, set()))
+    monkeypatch.setattr(srv, "_undo_action", lambda before: None)
+    monkeypatch.setattr(srv.trust, "session_locked", lambda: None)
+    monkeypatch.setattr(srv.record, "start", lambda **kw: {"recording": True})
+    srv.screen_record("start")
+    assert noted == [True]
