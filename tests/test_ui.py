@@ -78,6 +78,15 @@ def test_ui_no_matching_elements_is_friendly(wired):
     assert "no actionable" in srv.ui(window="0xw")
 
 
+def test_ui_names_the_flag_for_a_chromium_app_without_a_tree(wired):
+    wired.setattr(srv.a11y, "app_for_pid", lambda *a: ("a", "/root"))
+    wired.setattr(srv.a11y, "find_elements", lambda *a, **k: ([], False))
+    wired.setattr(srv.chromium, "is_chromium_pid", lambda pid: True)
+    wired.setattr(srv.a11y, "session_switch", lambda: False)
+    out = srv.ui(window="0xw")
+    assert "--force-renderer-accessibility" in out and "hypranium a11y on" in out
+
+
 def test_ui_drops_elements_outside_the_window(wired):
     # the window rect is authoritative: a widget the toolkit never laid out
     # can report a point over some OTHER window, which must not be offered

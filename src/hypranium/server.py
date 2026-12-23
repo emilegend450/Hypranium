@@ -1164,6 +1164,13 @@ def _ui_read(
         if more:
             tail += (f"; more follow and may still have controls, {nxt}" if dropped
                      else f"; more follow, {nxt}")
+        if chromium.is_chromium_pid(client.get("pid")):
+            # doctor names the same pair; here only the window that showed none
+            tail += ("; it is Chromium-based: a tree needs --force-renderer-accessibility in "
+                     "its flags" + (
+                         " and the session accessibility switch, which is off: run "
+                         "`hypranium a11y on`" if a11y.session_switch() is False
+                         else ", then a restart"))
         return f"no {what} elements in {cls}{where}{tail}{_missed(report)}"
     if getattr(_reads, "kept", False) and exact is not None and actionable and not offset \
             and not truncated and not more and not report.get("chrome") \
@@ -3190,8 +3197,14 @@ def _blocking_modal(bus: a11y.Bus, node: tuple[str, str]) -> dict[str, Any] | No
     """The showing modal that scopes `node`: one anywhere in its app that
     `node` is not inside. A chooser's own dialog is an ancestor of it, so
     only a NEW dialog (the replace prompt) counts. Raises A11yError when the
-    application root cannot be found: that is not "no dialog"."""
-    root = a11y.app_root(bus, node)
+    application root cannot be found: that is not "no dialog".
+
+    The root is the one the connection registered: a portal re-registers
+    under a new name and the old application object can still answer the
+    Parent chain, while reads through it fail (the bus closed the
+    connection). The chain is the fallback for a bus that does not list it."""
+    root = next(((svc, path) for svc, path in a11y.apps(bus) if svc == node[0]), None) \
+        or a11y.app_root(bus, node)
     if root is None:
         raise a11y.A11yError(
             f"cannot find the application root of {node[1]} to check for a modal dialog")

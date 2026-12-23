@@ -1832,6 +1832,20 @@ def test_descendant_by_the_parent_chain():
     assert not a11y.is_descendant(bus, ("app", "/save"), ("app", "/cancel"))
 
 
+def test_descendant_of_an_unreadable_chain_is_not_inside():
+    # a re-registered app's stale root: reads through it fail, and a caller
+    # must never read that as "the target is inside the modal"
+    bus, root = _tree()
+
+    def prop(svc, path, iface, name):
+        if name == "Parent":
+            raise a11y.A11yError("Get failed: Get: the bus closed the connection")
+        return FakeBus.prop(bus, svc, path, iface, name)
+
+    bus.prop = prop
+    assert a11y.is_descendant(bus, ("app", "/save"), root) is False
+
+
 def test_role_label_names_numbers():
     assert a11y.role_label(43) == "button"
     assert a11y.role_label(7) == "check box"
@@ -1889,6 +1903,30 @@ def test_a_hidden_or_disabled_confirm_button_is_not_pressed():
 def test_two_confirm_like_buttons_are_ambiguous():
     bus = FakeBus(_chooser_nodes({24, 25}, extra_button="Save"))
     assert a11y.confirm_button(bus, ("svc", "/frame")) is None
+
+
+def test_the_portal_ok_button_is_a_confirm_button():
+    # xdg-desktop-portal-gtk names its accept button "OK" (live, 0.53.3)
+    nodes = {("svc", "/frame"): {"role": 19, "name": "Open File",
+                                "children": [("svc", "/ok"), ("svc", "/cancel")]},
+             ("svc", "/ok"): {"role": 43, "name": "OK", "states": {24, 25},
+                              "children": []},
+             ("svc", "/cancel"): {"role": 43, "name": "Cancel", "states": {24, 25},
+                                  "children": []}}
+    assert a11y.confirm_button(FakeBus(nodes), ("svc", "/frame")) == ("svc", "/ok", "OK")
+
+
+def test_a_specific_confirm_name_wins_over_ok():
+    bus = FakeBus(_chooser_nodes({24, 25}, extra_button="OK"))
+    assert a11y.confirm_button(bus, ("svc", "/frame")) == ("svc", "/open", "Open")
+
+
+def test_two_generic_ok_buttons_are_ambiguous():
+    nodes = _chooser_nodes({24, 25})
+    nodes[("svc", "/frame")]["children"].append(("svc", "/ok"))
+    nodes[("svc", "/ok")] = {"role": 43, "name": "OK", "states": {24, 25}, "children": []}
+    nodes[("svc", "/open")]["name"] = "OK"
+    assert a11y.confirm_button(FakeBus(nodes), ("svc", "/frame")) is None
 
 
 def test_a_truncated_walk_is_not_exactly_one_button():

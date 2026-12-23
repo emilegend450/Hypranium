@@ -216,10 +216,26 @@ def test_the_chooser_scan_scopes_from_the_app_root(wired, monkeypatch):
         seen.update(where=where, target=target)
         return None
 
+    # the root the connection registered wins over the Parent chain
+    wired.setattr(srv.a11y, "apps", lambda bus: [("a", "/registered")])
     wired.setattr(srv.a11y, "app_root", lambda bus, node, depth=64: ("root", "/app"))
     wired.setattr(srv.a11y, "modal_dialog", modal)
     assert srv._blocking_modal(object(), ("a", "/chooser")) is None
-    assert seen == {"where": ("root", "/app"), "target": ("a", "/chooser")}
+    assert seen == {"where": ("a", "/registered"), "target": ("a", "/chooser")}
+
+
+def test_the_chooser_scan_falls_back_to_the_parent_chain(wired, monkeypatch):
+    seen = {}
+
+    def modal(bus, where, target=None, max_nodes=1000):
+        seen.update(where=where)
+        return None
+
+    wired.setattr(srv.a11y, "apps", lambda bus: [])
+    wired.setattr(srv.a11y, "app_root", lambda bus, node, depth=64: ("root", "/app"))
+    wired.setattr(srv.a11y, "modal_dialog", modal)
+    assert srv._blocking_modal(object(), ("a", "/chooser")) is None
+    assert seen["where"] == ("root", "/app")
 
 
 def test_the_after_state_keeps_text_to_its_length(wired):

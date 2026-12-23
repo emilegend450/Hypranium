@@ -1704,7 +1704,9 @@ def is_descendant(
         try:
             parent = bus.prop(cur[0], cur[1], _ACCESSIBLE, "Parent")
             cur = (str(parent[0]), str(parent[1]))
-        except (CallRefused, ValueError, TypeError, IndexError):
+        except (CallRefused, A11yError, ValueError, TypeError, IndexError):
+            # a dead connection (a re-registered app's stale root) reads as
+            # "not inside": a caller treats that as blocking, never as safe
             return False
     return False
 
@@ -1747,21 +1749,27 @@ _STATE_VERTICAL = 29
 PUSH_BUTTON_ROLE = 43  # AtspiRole PUSH_BUTTON
 
 # What a file chooser's confirm button is named (the languages deskwright
-# covers). It is pressed only when it is the ONE showing, enabled button so
-# named: a guessed button in a save dialog could mean "replace".
-CONFIRM_NAMES = frozenset({
+# covers), most specific first: "ok" is what the xdg-desktop-portal-gtk
+# chooser calls its accept button, and a named action ("Open", "Save") is
+# trusted over that generic one. It is pressed only when it is the ONE
+# showing, enabled button so named: a guessed button in a save dialog could
+# mean "replace".
+CONFIRM_NAMES = (
     "open", "select", "save", "upload", "choose", "pick", "insert", "attach",
     "öffnen", "auswählen", "speichern", "ouvrir", "abrir", "guardar",
-})
+    "ok",
+)
+GENERIC_CONFIRM = "ok"  # yields to every specific name above
 
 
 def confirm_button(
     bus: Bus, root: tuple[str, str], max_nodes: int = WALK_BUDGET
 ) -> tuple[str, str, str] | None:
     """(svc, path, name) of a chooser's confirm button, when exactly one
-    showing, enabled button is named like one (Open/Save/Select/...). None
-    when the walk was cut short: a second button may lie unread, and
-    pressing a guessed one could answer a destructive confirmation."""
+    showing, enabled button is named like one (Open/Save/Select/OK/...), a
+    specific name winning over the generic "ok". None when the walk was cut
+    short: a second button may lie unread, and pressing a guessed one could
+    answer a destructive confirmation."""
     walk = _Walk(bus, root, max_nodes, fields=("role", "states", "name"))
     found = []
     for node in walk:
@@ -1772,7 +1780,9 @@ def confirm_button(
         name = walk.name(node)
         if name.strip().lower() in CONFIRM_NAMES:
             found.append((node[0], node[1], name))
-    return found[0] if len(found) == 1 and not walk.truncated else None
+    specific = [f for f in found if f[2].strip().lower() != GENERIC_CONFIRM]
+    pool = specific or found  # one generic button is pressed, two named ones are ambiguous
+    return pool[0] if len(pool) == 1 and not walk.truncated else None
 
 
 def parent_role(bus: Bus, svc: str, path: str) -> int:

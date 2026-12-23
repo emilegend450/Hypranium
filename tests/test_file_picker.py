@@ -55,6 +55,7 @@ def chooser(monkeypatch):
     monkeypatch.setattr(srv.a11y, "grab_focus", grab_focus)
     monkeypatch.setattr(srv, "_focus_refusal", lambda bus, svc, client: s["focus_refusal"])
     monkeypatch.setattr(srv.a11y, "app_root", lambda bus, node: ("svc", "/root"))
+    monkeypatch.setattr(srv.a11y, "apps", lambda bus: [("svc", "/root")])
     reads = {"n": 0}
 
     def modal(bus, root, target=None):
@@ -228,6 +229,17 @@ def test_a_chooser_that_stays_open_is_reported(chooser):
     out = srv.file_picker(PATH, must_exist=False)
     assert out["chooser_open"] is True and out["accepted"] is False
     assert "still open" in out["detail"]
+
+
+def test_the_modal_scan_starts_at_the_registered_root(chooser, monkeypatch):
+    # a portal re-registers: the Parent chain can end at the stale application
+    # object while the replace prompt lives under the live one
+    monkeypatch.setattr(srv.a11y, "app_root", lambda bus, node: ("stale", "/root"))
+    roots = []
+    monkeypatch.setattr(srv.a11y, "modal_dialog",
+                        lambda bus, root, target=None: roots.append(root))
+    srv.file_picker(PATH, must_exist=False)
+    assert roots and roots[0] == ("svc", "/root")
 
 
 
