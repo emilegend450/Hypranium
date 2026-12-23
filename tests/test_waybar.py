@@ -59,3 +59,18 @@ def test_idle_when_pid_is_dead(tmp_path):
     )
     out = run_module(tmp_path)
     assert out["class"] == "idle"
+
+
+@needs_shell
+def test_active_when_a_shared_pid_is_alive(tmp_path):
+    # the beacon is shared by several servers: the primary pid being gone
+    # must not hide a server that still runs
+    d = tmp_path / "hypranium"
+    d.mkdir()
+    dead = 2**22 - 1
+    (d / "beacon.json").write_text(
+        json.dumps({"pid": dead, "pids": [dead, os.getpid()], "started": 1,
+                    "last_action": "", "last_ts": 2})
+    )
+    out = run_module(tmp_path)
+    assert out["class"] == "active" and out["text"]

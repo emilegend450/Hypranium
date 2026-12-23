@@ -1,11 +1,21 @@
+import os
+import time
 from pathlib import Path
 
 from hypranium import server
 
 
+def _older(path: Path, seconds: float) -> None:
+    """Set a file's mtime into the past, as a capture that has been there a while."""
+    stamp = time.time() - seconds
+    os.utime(path, (stamp, stamp))
+
+
 def test_prune_keeps_newest_20(tmp_path):
     for i in range(25):
-        (tmp_path / f"shot-{1000 + i}.png").write_bytes(b"x")
+        path = tmp_path / f"shot-{1000 + i}.png"
+        path.write_bytes(b"x")
+        _older(path, 601)  # past a shot's TTL: prunable
     (tmp_path / "unrelated.txt").write_text("keep me")
 
     server._prune_shots(tmp_path)
@@ -14,6 +24,23 @@ def test_prune_keeps_newest_20(tmp_path):
     assert len(remaining) == 20
     assert remaining[0] == "shot-1005.png"  # five oldest gone
     assert (tmp_path / "unrelated.txt").exists()
+
+
+def test_prune_keeps_a_fresh_capture_of_another_process(tmp_path):
+    # a nested server and a live one share the host runtime dir: the oldest
+    # name may be the file the other process handed to its agent a moment ago
+    theirs = tmp_path / "shot-1000.png"
+    theirs.write_bytes(b"x")
+    _older(theirs, 5)
+    for i in range(25):
+        path = tmp_path / f"shot-{2000 + i}.png"
+        path.write_bytes(b"x")
+        _older(path, 1)
+
+    server._prune_shots(tmp_path)
+
+    assert theirs.exists()  # young, though outside the newest 20 by name
+    assert len(list(tmp_path.glob("shot-*.png"))) == 26
 
 
 def test_prune_noop_under_limit(tmp_path):
@@ -55,8 +82,16 @@ def test_a_name_another_process_took_is_skipped(tmp_path, monkeypatch):
 
 def test_pruning_keeps_the_newest_captures(tmp_path, monkeypatch):
     runtime = _file_mode(tmp_path, monkeypatch)
-    ms = iter(1_800_000_000_000 + i // 2 for i in range(25))  # two captures a millisecond
-    monkeypatch.setattr(server.time, "time", lambda: next(ms) / 1000)
+    calls = 0
+
+    def clock() -> float:
+        # two reads a millisecond; never runs out (pruning reads it too), and
+        # far ahead of the files' real mtimes, so every capture is past its TTL
+        nonlocal calls
+        calls += 1
+        return (1_800_000_000_000 + calls // 2) / 1000
+
+    monkeypatch.setattr(server.time, "time", clock)
     made = []
     for _ in range(25):
         meta = {"format": "jpeg"}

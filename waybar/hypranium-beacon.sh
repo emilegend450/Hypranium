@@ -8,8 +8,13 @@
 STATE="${XDG_RUNTIME_DIR:-/tmp}/hypranium/beacon.json"
 
 if [ -f "$STATE" ]; then
-    pid=$(jq -r '.pid // empty' "$STATE" 2>/dev/null)
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    # every pid the beacon names: several servers share one beacon, and the
+    # one in `pid` may be gone while another still runs
+    alive=
+    for pid in $(jq -r '(.pid // empty), (.pids[]? // empty)' "$STATE" 2>/dev/null); do
+        if kill -0 "$pid" 2>/dev/null; then alive=1; break; fi
+    done
+    if [ -n "$alive" ]; then
         jq -c '{text: "󰚩", class: "active",
                 tooltip: ((["agent has hands on this desktop, click to kill"]
                            + (if (.last_action // "") == "" then []

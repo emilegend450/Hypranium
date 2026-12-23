@@ -325,11 +325,18 @@ def _runtime_dir() -> Path:
     return d
 
 
-def _prune_shots(d: Path, keep: int = 20) -> None:
-    """XDG_RUNTIME_DIR is tmpfs (RAM), cap stored captures to the newest N."""
+def _prune_shots(d: Path, keep: int = 20, min_age: float = shots.TTL_S) -> None:
+    """XDG_RUNTIME_DIR is tmpfs (RAM), cap stored captures to the newest N.
+
+    Never a capture younger than a shot's TTL: several hypranium processes
+    (a nested server and a live one) share this directory, and the file is how
+    each one's agent reads the image - pruning by count alone would delete one
+    another process handed out a moment ago."""
+    now = time.time()
     for old in sorted(d.glob("shot-*.*"))[:-keep]:
         with contextlib.suppress(OSError):
-            old.unlink()
+            if now - old.stat().st_mtime >= min_age:
+                old.unlink()
 
 
 @journal.journaled("observe")
