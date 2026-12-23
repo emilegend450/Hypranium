@@ -55,12 +55,13 @@ def clean_nested_state(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def fake_outputs(monkeypatch):
-    """hyprctl's monitor/output requests answered by a headless fake, unless
-    a test says otherwise: start() now asks for its own output. Nothing here
+    """hyprctl's monitor/output requests answered by a fake Wayland output,
+    unless a test says otherwise: the nested compositor draws in a host
+    window, so its one output is aquamarine's WAYLAND-1. Nothing here
     touches a real compositor."""
     from hypranium import hyprctl
 
-    monitors: list[dict] = []
+    monitors: list[dict] = [{"name": "WAYLAND-1", "width": 1280, "height": 720}]
 
     def query(what):
         return list(monitors) if what == "monitors" else []
@@ -74,6 +75,38 @@ def fake_outputs(monkeypatch):
     monkeypatch.setattr(hyprctl, "query", query)
     monkeypatch.setattr(hyprctl, "output_create", create)
     monkeypatch.setattr(hyprctl, "output_remove", remove)
+
+
+@pytest.fixture(autouse=True)
+def fake_host_session(monkeypatch):
+    """The host Hyprland around a hidden desktop: one aquamarine window (the
+    nested compositor's), a host active window, and recorded host calls.
+    Tests of the parking itself configure the state or override the fakes."""
+    calls: list[tuple] = []
+    state = {
+        "clients": [{"class": "aquamarine", "title": "aquamarine - WAYLAND-1",
+                     "address": "0xnestedwin", "pid": 40002}],
+        "active": "0xhostwin",
+        "active_after_move": "0xhostwin",  # Hyprland hands focus to the next window
+    }
+
+    def query(command):
+        calls.append(("query", command))
+        if command == "clients":
+            return [dict(c) for c in state["clients"]]
+        if command == "activewindow":
+            return {"address": state["active"]}
+        return []
+
+    def dispatch(name, *args):
+        calls.append(("dispatch", name, *args))
+        if name == "movetoworkspacesilent":
+            state["active"] = state["active_after_move"]
+
+    monkeypatch.setattr(session.NestedSession, "_host_query", lambda self, c: query(c))
+    monkeypatch.setattr(session.NestedSession, "_host_dispatch",
+                        lambda self, n, *a: dispatch(n, *a))
+    return calls, state
 
 
 @pytest.fixture(autouse=True)
@@ -131,8 +164,8 @@ def started(tmp_path, monkeypatch, mode="nested"):
 def test_config_is_explicit_and_starts_nothing(monkeypatch):
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     conf = session.NestedSession("nested", 800, 600).config_text()
-    for name in ("HEADLESS-1", "WAYLAND-1"):  # both backends' output names
-        assert f"monitor = {name}, 800x600@60, 0x0, 1" in conf
+    assert "monitor = WAYLAND-1, 800x600@60, 0x0, 1" in conf  # the Wayland output
+    assert "HEADLESS" not in conf  # the desktop is a parked host window now
     assert "WL-1" not in conf  # wlroots' name, not aquamarine's
     assert "preferred" not in conf
     assert not [ln for ln in conf.splitlines() if ln.strip().startswith("exec")]
@@ -141,8 +174,8 @@ def test_config_is_explicit_and_starts_nothing(monkeypatch):
 def test_the_lua_config_is_the_same_rules():
     # Hyprland 0.57+ parses every config as Lua: the same rules, in hl.* form
     lua = session.NestedSession("nested", 800, 600).lua_config_text()
-    assert 'hl.monitor({ output = "HEADLESS-1", mode = "800x600@60", position = "0x0"' in lua
     assert 'hl.monitor({ output = "WAYLAND-1", mode = "800x600@60", position = "0x0"' in lua
+    assert "HEADLESS" not in lua
     assert 'input = { kb_layout = "us" }' in lua
     assert "hl.dsp.exec" not in lua
     assert "preferred" not in lua
@@ -244,7 +277,8 @@ def test_start_builds_a_private_session(tmp_path, monkeypatch, spawned):
         assert dbus_kwargs["env"]["XDG_CONFIG_HOME"] == str(host_config)
         assert "WAYLAND_DISPLAY" not in dbus_kwargs["env"]
         assert "DISPLAY" not in dbus_kwargs["env"]
-        # hidden: the compositor is headless, with the private bus; its config
+        # hidden draws in a host window (a compositor needs an allocator, and
+        # the headless backend has none), with the private bus; its config
         # is the --config argument, so nested apps keep the owner's config home
         argv, kwargs = compositor_calls(spawned)[0]
         assert argv == ["Hyprland", "--config", str(runtime / "config" / "hypr" / "hyprland.conf")]
@@ -252,13 +286,13 @@ def test_start_builds_a_private_session(tmp_path, monkeypatch, spawned):
         assert kwargs["env"]["XDG_CONFIG_HOME"] == str(host_config)
         assert kwargs["env"]["XDG_CACHE_HOME"] == str(runtime / "cache")  # not the owner's
         assert kwargs["env"]["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={runtime / 'bus'}"
-        assert "WAYLAND_DISPLAY" not in kwargs["env"]
+        assert kwargs["env"]["WAYLAND_DISPLAY"] == "host-wayland-0"
         assert "DISPLAY" not in kwargs["env"]
         assert "AT_SPI_BUS_ADDRESS" not in kwargs["env"]
         assert "HYPRLAND_INSTANCE_SIGNATURE" not in kwargs["env"]
         assert kwargs["env"]["XDG_CURRENT_DESKTOP"] == "Hyprland"
         assert kwargs["env"]["XDG_SESSION_TYPE"] == "wayland"
-        assert not (runtime / "host-wayland-0").exists()  # no host socket drawn
+        assert (runtime / "host-wayland-0").is_symlink()  # the host socket, drawn in
         assert kwargs["env"]["HOME"] == os.environ.get("HOME")  # shared: real documents
     finally:
         desktop.stop()
@@ -283,13 +317,174 @@ def test_nested_window_links_the_host_socket(tmp_path, monkeypatch, spawned):
         desktop.stop()
 
 
-def test_nested_window_without_a_host_session_refuses(tmp_path, monkeypatch, spawned):
+@pytest.mark.parametrize("mode", ["nested", "nested-window"])
+def test_a_nested_mode_without_a_host_session_refuses(tmp_path, monkeypatch, spawned, mode):
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
-    desktop = session.NestedSession("nested-window")
-    with pytest.raises(session.NestedError, match="nested-window"):
+    desktop = session.NestedSession(mode)
+    with pytest.raises(session.NestedError, match=mode):
         desktop.start()
     assert desktop.runtime_dir is None
     assert list(tmp_path.glob(f"{session.NESTED_PREFIX}*")) == []
+
+
+# --- parking the hidden window --------------------------------------------------
+
+
+def parking_desktop():
+    """A NestedSession in the state _park_host_window sees: a running
+    compositor with an output."""
+    desktop = session.NestedSession("nested")
+    desktop.wayland_display = "wayland-1"
+    desktop.compositor_proc = FakeProc(40002)
+    return desktop
+
+
+def nested_window(address="0xnested", pid=40002, title="aquamarine - WAYLAND-1",
+                  klass="aquamarine"):
+    return {"class": klass, "title": title, "address": address, "pid": pid}
+
+
+def test_hidden_start_parks_its_window_and_gives_focus_back(tmp_path, monkeypatch, spawned,
+                                                            fake_host_session):
+    calls, state = fake_host_session
+    state["active_after_move"] = "0xnext"
+    desktop, _host = started(tmp_path, monkeypatch)
+    try:
+        assert ("dispatch", "movetoworkspacesilent",
+                f"special:hypranium-nested,address:{state['clients'][0]['address']}") in calls
+        assert ("dispatch", "focuswindow", "address:0xhostwin") in calls
+    finally:
+        desktop.stop()
+
+
+def test_nested_window_is_not_parked(tmp_path, monkeypatch, spawned, fake_host_session):
+    calls, _state = fake_host_session
+    desktop, _host = started(tmp_path, monkeypatch, mode="nested-window")
+    try:
+        assert [c for c in calls if c[0] == "dispatch"] == []
+    finally:
+        desktop.stop()
+
+
+def test_parking_moves_the_host_window_to_the_special_workspace(monkeypatch):
+    desktop = parking_desktop()
+    calls = []
+    monkeypatch.setattr(desktop, "_host_query", lambda command: (
+        [nested_window()] if command == "clients" else {"address": "0xprev"}))
+    monkeypatch.setattr(desktop, "_host_dispatch",
+                        lambda name, *args: calls.append((name, *args)))
+    desktop._park_host_window("0xprev")
+    assert calls == [
+        # the invisible window must keep being presented, or the nested
+        # compositor stalls once its buffers are exhausted
+        ("setprop", "address:0xnested", "render_unfocused", "1"),
+        ("movetoworkspacesilent", "special:hypranium-nested,address:0xnested"),
+    ]
+
+
+@pytest.mark.parametrize("active, want", [
+    ("0xprev", []),  # Hyprland already gave the focus back: nothing to do
+    ("0xother", [("focuswindow", "address:0xprev")]),
+])
+def test_parking_restores_the_previous_focus_only_when_changed(monkeypatch, active, want):
+    desktop = parking_desktop()
+    calls = []
+    monkeypatch.setattr(desktop, "_host_query", lambda command: (
+        [nested_window()] if command == "clients" else {"address": active}))
+    monkeypatch.setattr(desktop, "_host_dispatch",
+                        lambda name, *args: calls.append((name, *args)))
+    desktop._park_host_window("0xprev")
+    assert calls[2:] == want
+
+
+def test_parking_waits_for_the_host_window_to_appear(monkeypatch):
+    desktop = parking_desktop()
+    answers = [[], [], [nested_window()]]
+    polls, dispatched = [], []
+
+    def query(command):
+        if command != "clients":
+            return {"address": ""}
+        polls.append(command)
+        return answers.pop(0) if answers else [nested_window()]
+
+    monkeypatch.setattr(desktop, "_host_query", query)
+    monkeypatch.setattr(desktop, "_host_dispatch",
+                        lambda name, *args: dispatched.append(name))
+    desktop._park_host_window("")
+    assert len(polls) == 3  # two misses, then the window
+    assert dispatched == ["setprop", "movetoworkspacesilent"]
+
+
+def test_parking_gives_up_honestly_when_the_window_never_appears(monkeypatch):
+    monkeypatch.setattr(session, "_PARK_TIMEOUT", 0.05)
+    monkeypatch.setattr(session, "_PARK_POLL", 0.005)
+    desktop = parking_desktop()
+    dispatched = []
+    monkeypatch.setattr(desktop, "_host_query", lambda command: [] if command == "clients" else {})
+    monkeypatch.setattr(desktop, "_host_dispatch",
+                        lambda name, *args: dispatched.append(name))
+    with pytest.raises(session.NestedError, match="did not appear"):
+        desktop._park_host_window("")
+    assert dispatched == []
+
+
+def test_parking_picks_our_window_not_another_nested_session(monkeypatch):
+    desktop = parking_desktop()
+    calls = []
+    clients = [
+        nested_window(address="0xother_session", pid=1234),  # another session's
+        nested_window(address="0xkitty", pid=40002, title="WAYLAND-1 in a title",
+                      klass="kitty"),
+        nested_window(address="0xours"),
+    ]
+    monkeypatch.setattr(desktop, "_host_query", lambda command: (
+        list(clients) if command == "clients" else {"address": ""}))
+    monkeypatch.setattr(desktop, "_host_dispatch",
+                        lambda name, *args: calls.append((name, *args)))
+    desktop._park_host_window("")
+    assert calls == [
+        ("setprop", "address:0xours", "render_unfocused", "1"),
+        ("movetoworkspacesilent", "special:hypranium-nested,address:0xours"),
+    ]
+
+
+def test_host_env_puts_the_host_variables_back_and_restores_the_nested_ones(
+    monkeypatch, tmp_path
+):
+    desktop = session.NestedSession("nested")
+    desktop._saved_env = {
+        "XDG_RUNTIME_DIR": str(tmp_path / "host-run"),
+        "HYPRLAND_INSTANCE_SIGNATURE": "host_sig",
+        "WAYLAND_DISPLAY": "wayland-0",
+    }
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "nested-run"))
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "nested_sig")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+    with desktop._host_env():
+        # the host's own session, never the nested instance signature
+        assert os.environ["HYPRLAND_INSTANCE_SIGNATURE"] == "host_sig"
+        assert os.environ["XDG_RUNTIME_DIR"] == str(tmp_path / "host-run")
+        assert os.environ["WAYLAND_DISPLAY"] == "wayland-0"
+    assert os.environ["HYPRLAND_INSTANCE_SIGNATURE"] == "nested_sig"
+    assert os.environ["XDG_RUNTIME_DIR"] == str(tmp_path / "nested-run")
+    assert os.environ["WAYLAND_DISPLAY"] == "wayland-1"
+
+
+def test_a_start_whose_window_is_never_parked_is_torn_down(tmp_path, monkeypatch, spawned):
+    host = tmp_path / "host"
+    host.mkdir()
+    (host / "wayland-0").touch()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(host))
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setattr(session, "_PARK_TIMEOUT", 0.05)
+    monkeypatch.setattr(session, "_PARK_POLL", 0.005)
+    monkeypatch.setattr(session.NestedSession, "_host_query",
+                        lambda self, command: [] if command == "clients" else {})
+    with pytest.raises(session.NestedError, match="did not appear"):
+        session.NestedSession("nested").start()
+    assert list(tmp_path.glob(f"{session.NESTED_PREFIX}*")) == []
+    assert os.environ["XDG_RUNTIME_DIR"] == str(host)  # host env back
 
 
 def test_no_compositor_installed_is_an_honest_error(tmp_path, monkeypatch):
@@ -737,11 +932,11 @@ def test_resize_restarts_the_output_and_verifies_it(tmp_path, monkeypatch, spawn
         monkeypatch.setattr(session, "_nested_clients", lambda: [])
         from hypranium import hyprctl
         monkeypatch.setattr(hyprctl, "query",
-                            lambda what: [{"name": "HEADLESS-1", "width": 800,
+                            lambda what: [{"name": "WAYLAND-1", "width": 800,
                                           "height": 600}])
         assert "now 800x600" in desktop.resize(800, 600)
         assert (desktop.width, desktop.height) == (800, 600)
-        assert "monitor = HEADLESS-1, 800x600@60" in desktop.config_text()
+        assert "monitor = WAYLAND-1, 800x600@60" in desktop.config_text()
         assert len(compositor_calls(spawned)) == 2
         assert desktop.instance != old_instance
         assert os.environ["HYPRLAND_INSTANCE_SIGNATURE"] == desktop.instance
@@ -755,7 +950,7 @@ def test_resize_reports_an_output_that_kept_the_old_size(tmp_path, monkeypatch, 
     monkeypatch.setattr(session, "_nested_clients", lambda: [])
     from hypranium import hyprctl
     monkeypatch.setattr(hyprctl, "query",
-                        lambda what: [{"name": "HEADLESS-1", "width": 1280,
+                        lambda what: [{"name": "WAYLAND-1", "width": 1280,
                                       "height": 720}])
     with pytest.raises(session.NestedError, match="1280x720"):
         desktop.resize(800, 600)
@@ -827,7 +1022,7 @@ def test_a_failed_resize_keeps_the_session_pinned_to_the_nested_desktop(
     # the restarted output came back at the old size: resize fails after the
     # compositor was stopped
     monkeypatch.setattr(hyprctl, "query",
-                        lambda what: [{"name": "HEADLESS-1", "width": 1280,
+                        lambda what: [{"name": "WAYLAND-1", "width": 1280,
                                       "height": 720}])
     with pytest.raises(session.NestedError, match="1280x720"):
         desktop.resize(800, 600)
@@ -877,14 +1072,18 @@ def test_start_passes_the_dialect_the_installed_version_reads(tmp_path, monkeypa
         desktop.stop()
 
 
-def test_hidden_mode_asks_for_its_own_output(tmp_path, monkeypatch, spawned):
-    # the headless backend creates no output by itself, so the monitor rule
-    # would match nothing and captures would have nothing to capture
+def test_hidden_mode_uses_the_output_of_its_host_window(tmp_path, monkeypatch, spawned):
+    # the Wayland backend already made the output the monitor rule targets:
+    # nothing to create, and captures have something to capture
+    from hypranium import hyprctl
+
+    created = []
+    monkeypatch.setattr(hyprctl, "output_create",
+                        lambda name, kind="headless": created.append(name))
     desktop, _host = started(tmp_path, monkeypatch)
     try:
-        from hypranium import hyprctl
-
-        assert [m["name"] for m in hyprctl.query("monitors")] == ["HEADLESS-1"]
+        assert created == []
+        assert [m["name"] for m in hyprctl.query("monitors")] == ["WAYLAND-1"]
     finally:
         desktop.stop()
 
@@ -892,7 +1091,8 @@ def test_hidden_mode_asks_for_its_own_output(tmp_path, monkeypatch, spawned):
 def test_hidden_mode_replaces_hyprlands_fallback_output(tmp_path, monkeypatch, spawned):
     from hypranium import hyprctl
 
-    state = {"monitors": [{"name": "FALLBACK", "width": 1920, "height": 1080}]}
+    state = {"monitors": [{"name": "WAYLAND-1", "width": 1280, "height": 720},
+                          {"name": "FALLBACK", "width": 1920, "height": 1080}]}
     created, removed = [], []
 
     def query(what):
@@ -911,7 +1111,7 @@ def test_hidden_mode_replaces_hyprlands_fallback_output(tmp_path, monkeypatch, s
     monkeypatch.setattr(hyprctl, "output_remove", remove)
     desktop, _host = started(tmp_path, monkeypatch)
     try:
-        assert created == ["HEADLESS-1"] and removed == ["FALLBACK"]
+        assert created == [] and removed == ["FALLBACK"]
     finally:
         desktop.stop()
 
@@ -945,7 +1145,7 @@ def test_hidden_mode_verifies_its_output_size(tmp_path, monkeypatch, spawned):
     from hypranium import hyprctl
 
     monkeypatch.setattr(hyprctl, "query", lambda what: (
-        [{"name": "HEADLESS-1", "width": 1920, "height": 1080}] if what == "monitors" else []))
+        [{"name": "WAYLAND-1", "width": 1920, "height": 1080}] if what == "monitors" else []))
     with pytest.raises(session.NestedError, match="1920x1080"):
         session.NestedSession("nested").start()
     assert list(tmp_path.glob(f"{session.NESTED_PREFIX}*")) == []  # torn down
@@ -959,7 +1159,7 @@ def test_a_failed_resize_says_the_desktop_is_gone(tmp_path, monkeypatch, spawned
     from hypranium import hyprctl
 
     monkeypatch.setattr(hyprctl, "query",
-                        lambda what: [{"name": "HEADLESS-1", "width": 1280, "height": 720}])
+                        lambda what: [{"name": "WAYLAND-1", "width": 1280, "height": 720}])
     with pytest.raises(session.NestedError, match="now gone") as exc:
         desktop.resize(800, 600)
     assert "refuse" in str(exc.value) and "restarted" in str(exc.value)

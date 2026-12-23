@@ -15,17 +15,19 @@ linger), so hypranium works no matter how its host process was launched.
 
 HYPRANIUM_SESSION picks which desktop those variables name (PRD section 6):
 
-    nested         the default: an agent-owned Hyprland, hidden behind a
-                   virtual output
-    nested-window  the same, drawn as a window in the host session so a
-                   human can watch
+    nested         the default: an agent-owned Hyprland, drawn in a host
+                   window that is parked out of sight
+    nested-window  the same, but the window stays where a human can watch
     live           the human's own desktop, when explicitly attached to it
 
 In nested mode NestedSession starts a private XDG_RUNTIME_DIR, a private
 session bus, and Hyprland nested inside them, then points this process's
 environment at it: every hyprctl, input, capture and accessibility call
 targets the agent's desktop, and the human's pointer, focus and workspace
-are never involved. Its teardown mirrors the wayland-computer-use-mcp
+are never involved. Both nested modes draw the desktop in a window of the
+host Wayland session (a compositor needs an allocator, and the headless
+backend has none); hidden mode then parks that window on a special
+workspace nobody sees. Its teardown mirrors the wayland-computer-use-mcp
 reference: process groups, helpers still bound to the runtime dir, and the
 runtime dir itself.
 """
@@ -42,6 +44,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -182,6 +185,12 @@ _MAX_RUNTIME_PATH = 107 - len("/hypr/") - _SIGNATURE_MAX - len("/.socket2.sock")
 DEFAULT_WIDTH, DEFAULT_HEIGHT = 1280, 720
 _START_TIMEOUT = 10.0
 _STOP_TIMEOUT = 1.5
+# Where the hidden nested desktop's host window is parked: a named special
+# workspace no monitor shows, so the human never sees the window, and it is
+# gone with the window at teardown.
+_PARK_WORKSPACE = "special:hypranium-nested"
+_PARK_POLL = 0.04  # the host hyprctl poll while waiting for the window
+_PARK_TIMEOUT = 5.0
 # What a session is, as environment variables. start() replaces them and
 # stop() puts the host's back.
 _SESSION_VARS = (
@@ -200,10 +209,9 @@ _SESSION_VARS = (
 # run in here): it is written into the private runtime dir and passed with
 # --config, so XDG_CONFIG_HOME stays the owner's for the apps inside. The
 # output size is explicit, never `preferred`, so captures and coordinates are
-# predictable. HEADLESS-1 is the headless output the session asks for itself
-# (hidden mode); WAYLAND-1 is aquamarine's Wayland output (nested-window draws
-# one in the host). A rule that matches nothing is kept by Hyprland for if the
-# output appears, so both are written.
+# predictable. WAYLAND-1 is aquamarine's Wayland output: both nested modes
+# draw the desktop in a window of the host session (hidden parks it). A rule
+# that matches nothing is kept by Hyprland for if the output appears.
 #
 # Two dialects: Hyprland 0.57+ parses every config as Lua (the same rules as
 # hl.monitor/hl.config), older releases only speak hyprlang. Both texts are
@@ -212,7 +220,6 @@ _CONFIG = """\
 # Hypranium's nested desktop (PRD section 6), generated at startup: a
 # private Hyprland with its own config, never the owner's. No exec-once or
 # exec lines, so nothing of theirs starts in here.
-monitor = HEADLESS-1, {w}x{h}@60, 0x0, 1
 monitor = WAYLAND-1, {w}x{h}@60, 0x0, 1
 
 general {{
@@ -244,7 +251,6 @@ _CONFIG_LUA = """\
 -- Hypranium's nested desktop (PRD section 6), generated at startup: a
 -- private Hyprland with its own config, never the owner's. No exec-once or
 -- exec lines, so nothing of theirs starts in here.
-hl.monitor({{ output = "HEADLESS-1", mode = "{w}x{h}@60", position = "0x0", scale = 1 }})
 hl.monitor({{ output = "WAYLAND-1", mode = "{w}x{h}@60", position = "0x0", scale = 1 }})
 hl.config({{
     general = {{ gaps_in = 5, gaps_out = 10, border_size = 2 }},
@@ -266,7 +272,8 @@ class NestedError(RuntimeError):
 
 
 def host_wayland_socket() -> Path | None:
-    """The host compositor's Wayland socket, which nested-window draws in."""
+    """The host compositor's Wayland socket, which both nested modes draw
+    their window in (hidden parks that window afterwards)."""
     display = os.environ.get("WAYLAND_DISPLAY")
     if not display:
         return None
@@ -357,6 +364,9 @@ class NestedSession:
         self.runtime_dir = runtime
         try:
             (runtime / ".pid").write_text(str(os.getpid()))
+            # the nested window takes the host's focus when it maps: remember
+            # what had it, to give it back once the window is parked
+            previous = self._host_active_window() if self.mode == "nested" else ""
             # the dialect is read from the binary's own version line, before
             # any config file is written or the compositor starts
             self.dialect = config_dialect(self._installed_version())
@@ -365,6 +375,8 @@ class NestedSession:
             self._start_compositor()
             self._wait_ready()
             self._enter_env()
+            if self.mode == "nested":
+                self._park_host_window(previous)
             self._ensure_output()
             if self.mode == "nested":  # the monitor rule must have applied to it
                 self._verify_output(self.width, self.height)
@@ -459,21 +471,20 @@ class NestedSession:
 
     def _compositor_env(self) -> dict[str, str]:
         """What the nested compositor runs with: the sandbox environment and
-        the host's Wayland socket only in nested-window, where its window is
-        drawn in the host session. Its config is the --config argument, so
-        XDG_CONFIG_HOME stays the owner's for the apps it starts."""
+        the host's Wayland socket, which it draws its window in (hidden mode
+        parks that window afterwards). Its config is the --config argument,
+        so XDG_CONFIG_HOME stays the owner's for the apps it starts."""
         e = self._sandbox_env()
-        if self.mode == "nested-window":
-            host = self._host_wayland
-            if host is None:
-                raise NestedError(
-                    "nested-window draws its window in the host session, and there is "
-                    "none here (WAYLAND_DISPLAY is unset)"
-                )
-            link = self._require_runtime() / f"host-{host.name}"
-            if not link.is_symlink():
-                os.symlink(host, link)
-            e["WAYLAND_DISPLAY"] = link.name
+        host = self._host_wayland
+        if host is None:
+            raise NestedError(
+                f"the {self.mode} session draws the nested desktop in a window of the "
+                "host session, and there is none here (WAYLAND_DISPLAY is unset)"
+            )
+        link = self._require_runtime() / f"host-{host.name}"
+        if not link.is_symlink():
+            os.symlink(host, link)
+        e["WAYLAND_DISPLAY"] = link.name
         return e
 
     def _wait_path(self, path: Path, proc: subprocess.Popen[Any], what: str) -> None:
@@ -517,39 +528,23 @@ class NestedSession:
 
     def _ensure_output(self) -> None:
         """Make sure the desktop has the output the config targets, and no
-        other. Aquamarine's headless backend creates no output by itself
-        (Hyprland's emergency one is called FALLBACK), so hidden mode asks for
-        HEADLESS-1 explicitly - the monitor rule is kept for it and applies
-        when it appears. A non-headless output would be the host's own GPU,
-        which a nested session must never draw on or target."""
+        other. Both nested modes draw the desktop in a window of the host
+        session, so aquamarine's Wayland output (WAYLAND-*) is the one; a
+        non-Wayland output would be the host's own GPU, which a nested
+        session must never draw on or target. Hyprland's emergency output
+        (FALLBACK, what it makes when no output exists) is removed."""
         from hypranium import hyprctl
 
-        prefix = "HEADLESS-" if self.mode == "nested" else "WAYLAND-"
         names = [str(m.get("name") or "") for m in hyprctl.query("monitors") or []]
-        foreign = [n for n in names if not n.startswith(prefix) and n != "FALLBACK"]
+        foreign = [n for n in names if not n.startswith("WAYLAND-") and n != "FALLBACK"]
         if foreign:
             raise NestedError(
-                f"the nested desktop is showing {', '.join(foreign)}, not a {prefix}* "
+                f"the nested desktop is showing {', '.join(foreign)}, not a WAYLAND-* "
                 "output: that is the host's own display, so this session refuses to "
                 "drive it"
             )
-        if self.mode == "nested" and "HEADLESS-1" not in names:
-            hyprctl.output_create("HEADLESS-1")
         if "FALLBACK" in names:
             hyprctl.output_remove("FALLBACK")  # Hyprland's emergency output; ours is real
-        if self.mode == "nested":
-            self._await_output("HEADLESS-1")
-
-    def _await_output(self, name: str) -> None:
-        """Wait for a just-created output to show up as a monitor."""
-        from hypranium import hyprctl
-
-        deadline = time.monotonic() + _START_TIMEOUT
-        while time.monotonic() < deadline:
-            if any(str(m.get("name")) == name for m in hyprctl.query("monitors") or []):
-                return
-            time.sleep(0.05)
-        raise NestedError(f"the nested desktop has no {name} output after asking for one")
 
     def _enter_env(self) -> None:
         """Point this process at the nested desktop: from here every hyprctl,
@@ -574,6 +569,96 @@ class NestedSession:
             else:
                 os.environ[name] = value
         self._saved_env = {}
+
+    # --- the host session the hidden window is parked in ---------------------
+
+    @contextlib.contextmanager
+    def _host_env(self) -> Iterator[None]:
+        """Temporarily put the HOST session's variables back. After
+        _enter_env this process's environment names the nested desktop, and
+        a host IPC call (to park the nested window) must never reach it
+        instead; before it, the environment already is the host's."""
+        if not self._saved_env:
+            yield
+            return
+        names = ("XDG_RUNTIME_DIR", "HYPRLAND_INSTANCE_SIGNATURE", "WAYLAND_DISPLAY")
+        current = {name: os.environ.get(name) for name in names}
+        for name in names:
+            value = self._saved_env.get(name)
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        try:
+            yield
+        finally:
+            for name, value in current.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+    def _host_query(self, command: str) -> Any:
+        from hypranium import hyprctl
+
+        with self._host_env():
+            return hyprctl.query(command)
+
+    def _host_dispatch(self, name: str, *args: str) -> None:
+        from hypranium import hyprctl
+
+        with self._host_env():
+            hyprctl.dispatch(name, *args)
+
+    def _host_active_window(self) -> str:
+        return str((self._host_query("activewindow") or {}).get("address") or "")
+
+    def _host_window(self) -> dict[str, Any] | None:
+        """The host client that is this nested compositor's window: class
+        aquamarine, a title naming our output, and our compositor's pid
+        (another nested session's window is the same class and title)."""
+        output = self.wayland_display.upper()
+        pid = self.compositor_proc.pid if self.compositor_proc else None
+        for client in self._host_query("clients") or []:
+            if client.get("class") != "aquamarine":
+                continue
+            if output and output not in str(client.get("title") or "").upper():
+                continue
+            if pid is not None and client.get("pid") not in (None, pid):
+                continue
+            return client
+        return None
+
+    def _park_host_window(self, previous: str) -> None:
+        """Move the nested compositor's host window to a special workspace
+        nobody sees, and give the host's focus back: mapping took it.
+        The window is polled for (it appears a moment after the compositor
+        starts); one that never appears is an error, not a silently visible
+        desktop. The host's cursor and workspace are never touched."""
+        deadline = time.monotonic() + _PARK_TIMEOUT
+        window = self._host_window()
+        while window is None and time.monotonic() < deadline:
+            time.sleep(_PARK_POLL)
+            window = self._host_window()
+        if window is None:
+            raise NestedError(
+                "the nested compositor's window did not appear in the host session "
+                f"within {_PARK_TIMEOUT:g}s"
+            )
+        address = f"address:{window.get('address') or ''}"
+        # a hidden host window gets no frame callbacks, and the nested compositor
+        # then stalls once its buffers are exhausted (captures hang, apps freeze):
+        # render_unfocused keeps the host presenting it while nobody sees it
+        self._host_dispatch("setprop", address, "render_unfocused", "1")
+        self._host_dispatch("movetoworkspacesilent", f"{_PARK_WORKSPACE},{address}")
+        active = self._host_active_window()
+        if previous and active != previous:
+            from hypranium import hyprctl
+
+            # best effort: the host window may have closed meanwhile, and a
+            # failed restore must not take the nested desktop down with it
+            with contextlib.suppress(hyprctl.HyprctlError):
+                self._host_dispatch("focuswindow", f"address:{previous}")
 
     def resize(self, width: int, height: int, dry: bool = False) -> str:
         """Restart the nested output at another resolution, and say so.
@@ -603,6 +688,7 @@ class NestedSession:
                 f"DRY RUN, nothing was delivered: would restart the nested output at "
                 f"{width}x{height}"
             )
+        previous = self._host_active_window()  # the restarted window takes focus
         self._stop_compositor()
         self.width, self.height = width, height
         try:
@@ -611,6 +697,7 @@ class NestedSession:
             self._wait_ready()
             os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = self.instance
             os.environ["WAYLAND_DISPLAY"] = self.wayland_display
+            self._park_host_window(previous)
             self._ensure_output()
             self._verify_output(width, height)
         except BaseException as exc:
