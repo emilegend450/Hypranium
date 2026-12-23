@@ -78,6 +78,7 @@ CLICK = {"op": "pointer", "action": "click", "x": 10, "y": 20}
      "has no key on the us layout"),
     ({"op": "click_ui", "name": "Save", "window": "0xdead"}, "window 0xdead does not exist"),
     ({"op": "click_ui", "mark": 4}, "no mark 4"),
+    ({"op": "click_ui", "mark": 0}, "no mark 0"),
     ({"op": "click_ui", "name": "Save", "value": 3, "text": "x"}, "pass value or text, not both"),
     ({"op": "hypr", "action": "focus_window", "target": "0xdead"},
      "window 0xdead does not exist"),
@@ -86,8 +87,8 @@ CLICK = {"op": "pointer", "action": "click", "x": 10, "y": 20}
     ({"op": "pointer", "action": "click", "x": 1, "y": 2, "window": "0xa1"},
      "window= aims a scroll"),
 ], ids=["off-monitor", "drag-end", "move", "button", "shot", "combo", "empty", "window",
-        "xwayland-char", "xwayland-key", "click_ui-window", "mark", "value-and-text", "hypr",
-        "scroll-window", "click-window"])
+        "xwayland-char", "xwayland-key", "click_ui-window", "mark", "mark-zero",
+        "value-and-text", "hypr", "scroll-window", "click-window"])
 def test_a_bad_step_anywhere_is_refused_before_anything_is_sent(ran, bad, reason):
     with pytest.raises(ValueError) as exc:
         srv.sequence([CLICK, bad], then="none")

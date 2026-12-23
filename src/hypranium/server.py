@@ -2382,7 +2382,7 @@ def _cannot_anywhere(what: str) -> NoReturn:
 @_acting
 def click_ui(
     name: str = "",
-    mark: int = 0,
+    mark: int | None = None,
     window: str = "",
     index: int = -1,
     button: str = "left",
@@ -2425,7 +2425,9 @@ def click_ui(
     _check_then(then)
     safety.touch("click_ui")
     trust.guard_seat()
-    if sum(map(bool, (name, mark, ref))) != 1:
+    # mark is an int option where 0 is a given (and invalid) value, so it is
+    # checked against None: bool() would call it absent and blame the arguments
+    if sum((bool(name), mark is not None, bool(ref))) != 1:
         raise ValueError("pass exactly one of `name`, `mark` or `ref`")
     setting = value is not None or text is not None
     if setting:
@@ -2438,7 +2440,7 @@ def click_ui(
                                   or not math.isfinite(value)):
             raise ValueError(f"value must be a finite number, not {value!r}")
     scope: dict[str, Any] = {}
-    if mark:
+    if mark is not None:
         if not _last_marks or mark not in _last_marks["items"]:
             known = sorted(_last_marks.get("items", {}))
             raise ValueError(
@@ -2588,7 +2590,7 @@ def click_ui(
     # out from where it was, so a moved window means a stale point.
     now = _resolve_window(client["address"])
     if (now.get("at"), now.get("size")) != (client.get("at"), client.get("size")):
-        again = "marks() again" if mark else f"{_name('click_ui')} again"
+        again = "marks() again" if mark is not None else f"{_name('click_ui')} again"
         raise trust.TrustError(
             f"the window moved when it was focused (from {client.get('at')} "
             f"{client.get('size')} to {now.get('at')} {now.get('size')}); nothing was "
@@ -6012,11 +6014,11 @@ def _click_ui_step_problem(step: dict[str, Any], desk: _Desk) -> str | None:
     """A click_ui step's arguments: one of name or mark, a mark that exists,
     a window that exists."""
     name, mark = step.get("name"), step.get("mark")
-    if bool(name) == bool(mark):
+    if bool(name) == (mark is not None):
         return "pass exactly one of `name` or `mark`"
     if step.get("value") is not None and step.get("text") is not None:
         return "pass value or text, not both"
-    if mark and (not _last_marks or mark not in _last_marks.get("items", {})):
+    if mark is not None and (not _last_marks or mark not in _last_marks.get("items", {})):
         known = sorted(_last_marks.get("items", {}))
         return f"no mark {mark}; current marks: {known or 'none, call marks() first'}"
     if step.get("window"):

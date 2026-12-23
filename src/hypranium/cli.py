@@ -902,7 +902,7 @@ def _unreplayable(entries: list[dict[str, Any]]) -> list[str]:
             reasons.append(f"seq {seq}: {_safe(tool)} (recorded by a newer hypranium)")
         elif not args:
             reasons.append(f"seq {seq}: {_safe(tool)} has no recorded arguments")
-        elif tool in ("click_ui", "ui_act") and args.get("mark"):
+        elif tool in ("click_ui", "ui_act") and args.get("mark") is not None:
             # marks live in the server process that drew them, so a fresh
             # replay has no numbering to resolve `mark` against
             mark = _safe(args["mark"])

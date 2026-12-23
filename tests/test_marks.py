@@ -96,6 +96,27 @@ def test_click_ui_requires_exactly_one_selector(wired):
         srv.click_ui(name="Save", mark=1)
 
 
+def test_click_mark_zero_is_answered_as_no_mark_not_as_no_selector(wired):
+    # the numbering starts at 1, but 0 is a given value: the error must be
+    # about the mark, not blame the arguments
+    srv._last_marks = {}
+    with pytest.raises(ValueError, match="no mark 0"):
+        srv.click_ui(mark=0)
+
+
+def test_click_mark_zero_counts_as_given_beside_a_name(wired):
+    with pytest.raises(ValueError, match="exactly one"):
+        srv.click_ui(name="Save", mark=0)
+
+
+def test_click_mark_none_is_absent(wired):
+    with pytest.raises(ValueError, match="exactly one"):
+        srv.click_ui(mark=None)
+    out = srv.click_ui(name="Save")  # the default mark is None: the name path
+    assert wired["clicks"] == [(150, 80, "left")]
+    assert "Save" in out
+
+
 def test_click_ui_no_tree_falls_back(wired, monkeypatch):
     monkeypatch.setattr(srv, "_ui_read", lambda *a, **k: "gedit exposes no tree")
     out = srv.click_ui(name="Save")
