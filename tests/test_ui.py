@@ -181,6 +181,15 @@ def test_resolve_window_errors(monkeypatch):
         srv._resolve_window("0xz")
 
 
+def test_resolve_window_folds_the_address_case(monkeypatch):
+    # hyprctl reports lowercase addresses; 0xABC names the same window
+    monkeypatch.setattr(
+        srv.hyprctl, "query", lambda cmd: [{"address": "0xabc"}] if cmd == "clients" else {}
+    )
+    assert srv._resolve_window("0xABC")["address"] == "0xabc"
+    assert srv._addr("0xABC") == "address:0xabc"  # and the dispatch names it that way
+
+
 def _buttons(n):
     # inside the 400x200 window at (100, 200), so none is dropped
     return [{"role": "button", "name": f"B{i}", "extent": (10, 20, 8, 8), "clickable": True}

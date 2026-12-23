@@ -1,5 +1,7 @@
 import struct
 
+import pytest
+
 from hypranium import wire
 
 
@@ -223,3 +225,49 @@ def test_wanted_seat_accepts_the_old_name(monkeypatch):
     assert wire._wanted_seat() == "seat2"
     monkeypatch.setenv("HYPRANIUM_SEAT", "seat1")
     assert wire._wanted_seat() == "seat1"
+
+
+def test_a_failed_init_closes_its_socket(monkeypatch):
+    # _with_pointer/_with_keyboard reconnect after WireError: a half-built
+    # connection must not leave its socket behind for the retry
+    closed = []
+
+    class FakeSock:
+        def settimeout(self, t):
+            pass
+
+        def connect(self, path):
+            pass
+
+        def sendall(self, data):
+            pass
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(wire.socket, "socket", lambda *a: FakeSock())
+    monkeypatch.setattr(wire.VirtualPointer, "_roundtrip",
+                        lambda self, collect_globals=False: [])
+    with pytest.raises(wire.WireError, match="does not advertise"):
+        wire.VirtualPointer()
+    assert closed == [True]
+
+
+def test_a_failed_connect_closes_its_socket(monkeypatch):
+    closed = []
+
+    class FakeSock:
+        def settimeout(self, t):
+            pass
+
+        def connect(self, path):
+            raise OSError("refused")
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/run")
+    monkeypatch.setattr(wire.socket, "socket", lambda *a: FakeSock())
+    with pytest.raises(wire.WireError, match="cannot connect"):
+        wire.VirtualPointer()
+    assert closed == [True]

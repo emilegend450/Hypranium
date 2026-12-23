@@ -55,6 +55,14 @@ def test_type_focuses_window_first(stub):
     assert out == "typed 2 characters into 0xabc with sendshortcut"
 
 
+def test_an_uppercase_address_resolves_and_dispatches_lowercase(stub):
+    # Hyprland matches an address as an exact lowercase string: resolving
+    # 0xABC but dispatching it as typed would focus nothing and type into
+    # whatever had the focus
+    srv.keyboard("type", text="hi", window="0xABC")
+    assert stub["dispatch"] == [("focuswindow", "address:0xabc")]
+
+
 def test_key_focuses_window_first(stub):
     out = srv.keyboard("key", keys="ctrl+t", window="0xabc")
     assert stub["dispatch"] == [("focuswindow", "address:0xabc")]

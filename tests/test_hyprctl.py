@@ -655,6 +655,22 @@ def test_active_layout(monkeypatch):
     assert hyprctl.active_layout() == ("fr", "", "")
 
 
+def test_active_layout_follows_the_active_group(monkeypatch):
+    # a multi-layout keyboard: the layout Hyprland matches on is the one at
+    # active_layout_index, not the first in the list
+    monkeypatch.setattr(hyprctl, "query", lambda what: {"keyboards": [
+        {"main": True, "layout": "us,fr", "variant": "intl,", "active_layout_index": 1,
+         "options": "grp:alt_shift_toggle"}]})
+    assert hyprctl.active_layout() == ("fr", "", "grp:alt_shift_toggle")
+
+
+def test_active_layout_single_entry_applies_to_every_group(monkeypatch):
+    # Hyprland: one comma-less parameter applies to all layouts
+    monkeypatch.setattr(hyprctl, "query", lambda what: {"keyboards": [
+        {"main": True, "layout": "us", "variant": "intl", "active_layout_index": 2}]})
+    assert hyprctl.active_layout() == ("us", "intl", "")
+
+
 def test_layout_group_reads_the_main_keyboards_index_and_count(monkeypatch):
     monkeypatch.setattr(hyprctl, "query", lambda what: {"keyboards": [
         {"main": True, "layout": "us,fr", "active_layout_index": 1}]})

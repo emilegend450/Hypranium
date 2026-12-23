@@ -688,13 +688,27 @@ def send_shortcuts(chords: list[tuple[str, str]], address: str) -> None:
         raise KeysUnconfirmed(done + ok, 0 if exact else len(chunk) - ok)
 
 
+def _layout_entry(values: str | None, index: int) -> str:
+    """The entry of a comma-separated XKB parameter for a layout index: a
+    single entry applies to every layout (Hyprland's own note), and a list
+    shorter than the index leaves that layout blank."""
+    parts = (values or "").split(",")
+    if len(parts) == 1:
+        return parts[0]
+    return parts[index] if index < len(parts) else ""
+
+
 def active_layout() -> tuple[str, str, str]:
-    """(layout, variant, options) of the main keyboard; ("us", "", "") if unknown."""
+    """(layout, variant, options) of the main keyboard's ACTIVE layout, the
+    one Hyprland matches keys and binds on; ("us", "", "") if unknown."""
     with contextlib.suppress(Exception):
         kb = next(k for k in query("devices")["keyboards"] if k.get("main"))
-        layout = (kb.get("layout") or "us").split(",")[0]
-        variant = (kb.get("variant") or "").split(",")[0]
-        return layout, variant, kb.get("options") or ""
+        try:
+            index = int(kb.get("active_layout_index") or 0)
+        except (TypeError, ValueError):  # "none": no active layout reported
+            index = 0
+        return (_layout_entry(kb.get("layout"), index) or "us",
+                _layout_entry(kb.get("variant"), index), kb.get("options") or "")
     return "us", "", ""
 
 

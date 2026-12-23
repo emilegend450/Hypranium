@@ -708,6 +708,7 @@ def _resolve_window(window: str) -> dict[str, Any]:
         target = (hyprctl.query("activewindow") or {}).get("address")
     if not target:
         raise ValueError(f"no active window; pass a window address from {_name('desktop')}")
+    target = target.lower()  # hyprctl reports addresses lowercase; 0xABC names the same window
     client = next((c for c in clients if c.get("address") == target), None)
     if client is None:
         raise ValueError(
@@ -3756,7 +3757,7 @@ def _addr(target: str) -> str:
         raise ValueError(
             f"{target!r} is not a window address, use the `address` field from {_name('desktop')}"
         )
-    return f"address:{target}"
+    return f"address:{target.lower()}"  # Hyprland matches addresses lowercase
 
 
 # Hyprland accepts a lot of shapes here (3, name:notes, special:magic, +1,

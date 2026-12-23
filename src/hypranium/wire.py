@@ -189,38 +189,46 @@ class VirtualPointer:
         try:
             self._sock.connect(path)
         except OSError as exc:
+            self._sock.close()
             raise WireError(f"cannot connect to Wayland display at {path}: {exc}") from exc
-        self._buf = b""
-        self._next_id = 2
-        self._registry = self._new_id()
-        self._send(DISPLAY_ID, REQ_GET_REGISTRY, struct.pack("<I", self._registry))
-        globals_seen = self._roundtrip(collect_globals=True)
-        match = [(n, v) for n, i, v in globals_seen if i == MANAGER_INTERFACE]
-        if not match:
-            raise WireError(f"compositor does not advertise {MANAGER_INTERFACE}")
-        name, version = match[0]
-        # The pointer inherits the manager's negotiated version; axis_discrete
-        # only exists since v2, so remember what we actually bound.
-        self._version = min(version, 2)
-        self._manager = self._new_id()
-        self._send(
-            self._registry,
-            0,  # wl_registry.bind
-            struct.pack("<I", name)
-            + wl_string(MANAGER_INTERFACE)
-            + struct.pack("<II", self._version, self._manager),
-        )
-        self._globals_cache = globals_seen
-        self._seat = self._resolve_seat(globals_seen)
-        # tracked cursor position, established lazily by move_to()
-        self._pos: tuple[float, float] | None = None
-        # the keyboard that holds modifiers through a pointer action, there
-        # only while it holds them (mod_keys)
-        self._mod_kb: int | None = None
+        try:
+            self._buf = b""
+            self._next_id = 2
+            self._registry = self._new_id()
+            self._send(DISPLAY_ID, REQ_GET_REGISTRY, struct.pack("<I", self._registry))
+            globals_seen = self._roundtrip(collect_globals=True)
+            match = [(n, v) for n, i, v in globals_seen if i == MANAGER_INTERFACE]
+            if not match:
+                raise WireError(f"compositor does not advertise {MANAGER_INTERFACE}")
+            name, version = match[0]
+            # The pointer inherits the manager's negotiated version; axis_discrete
+            # only exists since v2, so remember what we actually bound.
+            self._version = min(version, 2)
+            self._manager = self._new_id()
+            self._send(
+                self._registry,
+                0,  # wl_registry.bind
+                struct.pack("<I", name)
+                + wl_string(MANAGER_INTERFACE)
+                + struct.pack("<II", self._version, self._manager),
+            )
+            self._globals_cache = globals_seen
+            self._seat = self._resolve_seat(globals_seen)
+            # tracked cursor position, established lazily by move_to()
+            self._pos: tuple[float, float] | None = None
+            # the keyboard that holds modifiers through a pointer action, there
+            # only while it holds them (mod_keys)
+            self._mod_kb: int | None = None
 
-        self._pointer = self._new_id()
-        self._send(self._manager, MGR_CREATE_POINTER, struct.pack("<II", self._seat, self._pointer))
-        self._roundtrip()
+            self._pointer = self._new_id()
+            self._send(self._manager, MGR_CREATE_POINTER,
+                      struct.pack("<II", self._seat, self._pointer))
+            self._roundtrip()
+        except BaseException:
+            # a half-built connection would leak its socket into the next
+            # attempt: _with_pointer/_with_keyboard reconnect after WireError
+            self._sock.close()
+            raise
 
     def _resolve_seat(self, globals_seen: list[tuple[int, str, int]]) -> int:
         """Object id of the requested wl_seat, or 0 for the compositor default.
