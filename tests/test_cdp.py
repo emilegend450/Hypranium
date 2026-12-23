@@ -116,6 +116,13 @@ def test_the_mask_is_its_own_inverse():
     assert cdp._mask(cdp._mask(data, key), key) == data
 
 
+def test_the_mask_matches_rfc_6455s_known_answer():
+    # RFC 6455 section 5.7: "Hello" masked with 0x37fa213d is 0x7f9f4d5158.
+    # The involution test above passes for any deterministic XOR stream; this
+    # one pins the actual mask.
+    assert cdp._mask(b"Hello", bytes.fromhex("37fa213d")) == bytes.fromhex("7f9f4d5158")
+
+
 def test_the_handshake_and_a_text_round_trip():
     def play(conn):
         _handshake(conn)
