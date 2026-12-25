@@ -57,6 +57,11 @@ Not yet verified live: driving a real signed-in browser through the
 extension installed), and the Lua config path on Hyprland 0.57+. Nested
 hidden mode requires Hyprland installed on the host.
 
+## Built entirely with AI
+
+This project was made entirely by AI agents, including **SubQ Savant 1.4**
+and **DeepSeek V4.1 Flash 1214**.
+
 ## Install
 
 Needs Python 3.11+ and Hyprland with `grim` and `wtype` on PATH; OCR
