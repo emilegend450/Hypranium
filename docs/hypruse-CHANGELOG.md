@@ -2,7 +2,8 @@
 
 > **Upstream history, not this tree.** This is hypruse's changelog up to
 > 0.17.0, kept from the base project. Entries below the fork point describe
-> hypruse, not Hypranium; see docs/BUILD_LEDGER.md for Hypranium's own build.
+> hypruse, not Hypranium; see [../README.md](../README.md) and
+> [PRD.md](PRD.md) for Hypranium itself.
 
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow

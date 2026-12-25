@@ -47,8 +47,9 @@ include = [
     # the tests read these, and downstream packages run the tests from the sdist (#14)
     "/uv.lock", "/waybar/hypranium-status.sh", "/waybar/hypranium-beacon.sh",
     "/waybar/README.md",
-    # README links them, and tests/test_registry_surfaces.py reads TOOL_SURFACE
+    # README and PRD link them, and tests/test_registry_surfaces.py reads TOOL_SURFACE
     "/docs/TOOL_SURFACE.md", "/docs/LIVE_TEST_CHECKLIST.md", "/docs/PRD.md",
+    "/docs/research/headless-hyprland-ci.md",
 ]
 
 [dependency-groups]

@@ -3,7 +3,7 @@
 # .github/workflows/hyprland-ci.yml. The recipe (vkms DRM card + seatd +
 # AQ_DRM_DEVICES + Mesa llvmpipe) is from docs/research/headless-hyprland-ci.md;
 # it proves the compositor boots and that hyprctl, windows and grim work on it.
-# It does not drive Hypranium itself yet. Not run for Hypranium so far.
+# It does not drive Hypranium itself yet.
 set -euo pipefail
 
 CARD="${CARD:?set CARD to the vkms DRM card, e.g. /dev/dri/card0}"

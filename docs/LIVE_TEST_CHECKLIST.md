@@ -1,19 +1,21 @@
 # Live-test checklist
 
-What to verify on a real Hyprland session, in order, after the switch from
-GNOME. Nothing here has run against a real Hyprland compositor yet: the test
-suite drives fakes, and the nested desktop needs Hyprland installed (it can
-run inside the GNOME session before the switch). Each step names the exact
-command and the expected result, and says how it is covered today:
+What to verify on a real Hyprland desktop, in order. This checklist is being
+run on Hyprland 0.53.3 (hyprlang config dialect) during 0.1.0 testing; rerun
+it after changes or on a newer Hyprland (0.57+ Lua configs). Each step names
+the exact command and the expected result, and says how it is covered:
 
-- **[unit]** - covered offline by `pytest` (fake IPC, fake buses). It should
-  simply pass; a failure here is a regression, not a session problem.
-- **[nested]** - needs a nested Hyprland; testable inside the current
-  session once `hyprland` is installed.
+- **[unit]** - covered offline by `pytest` (fake IPC, fake buses, fixtures).
+  A failure here is a regression, not a session problem.
+- **[nested]** - needs Hyprland installed; exercises the nested desktop.
 - **[live]** - needs the real Hyprland session: seat, outputs, the human's
-  desktop. Fake-tested only until then.
+  desktop.
 
-Run everything from the checkout (`uv sync` first) or an installed
+The browser bridge section has only been checked in `browser status`
+read-only mode without the extension installed; driving a real signed-in
+browser with `hypruse-browser` remains a manual verification.
+
+Run everything from a checkout (`uv sync` first) or an installed
 `hypranium`.
 
 ## 0. Preconditions
@@ -152,7 +154,8 @@ hypruse-browser extension in Chrome/Chromium/Brave); `status` connects when a
 browser with the extension is running. Then, from an MCP client, call
 `browser_act` to navigate and `browser_eval` to evaluate JS in the page.
 Apps launched with `app_launch` get `--force-renderer-accessibility`, so
-their page content reaches `ui` too. [live]
+their page content reaches `ui` too. [live] (only `status` was checked
+without the extension installed; the full bridge is manual.)
 
 ## 7. Recording and frames
 

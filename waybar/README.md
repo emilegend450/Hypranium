@@ -42,8 +42,8 @@ Style each state with your theme's colors (or these defaults):
 ## Kill switch
 
 `hypranium-beacon.sh` reads `$XDG_RUNTIME_DIR/hypranium/beacon.json` (the
-server's beacon): invisible when idle, a robot while the server or an acting
-verb is running. Click = kill switch.
+server's beacon): invisible when idle, a robot while the MCP server or a
+`hypranium replay --execute` is running. Click = kill switch.
 
 ```jsonc
 "custom/hypranium-beacon": {

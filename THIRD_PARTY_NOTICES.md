@@ -2,7 +2,11 @@
 
 Hypranium is a fork: its architecture and much of its source derive from
 [IlyasKhallouki/hypruse](https://github.com/IlyasKhallouki/hypruse), released
-under the MIT license. The original copyright notice follows, verbatim.
+under the MIT license. `src/hypranium/browser.py` and
+`src/hypranium/chromium.py` are ported from the browser bridge and Chromium
+detection in [connorhet/hypruse](https://github.com/connorhet/hypruse), a
+fork of hypruse under the same MIT license and copyright. The original
+copyright notice follows, verbatim.
 
 ## hypruse
 
@@ -245,4 +249,37 @@ follows, verbatim.
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+```
+
+## hyprmasq
+
+`src/hypranium/shots.py` follows the shot-id transform model, stale-target
+comparison approach and moved-target thresholds of
+[nyrda/hyprmasq](https://github.com/nyrda/hyprmasq) at `7fd4ae0`
+(`mcp/internal/server/shots.go` and `moved.go`), MIT, Copyright (c) 2026
+nyrda. The module itself is Hypranium's own implementation; the upstream
+MIT notice follows.
+
+```
+MIT License
+
+Copyright (c) 2026 nyrda
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```

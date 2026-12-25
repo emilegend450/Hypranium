@@ -255,7 +255,7 @@ jobs:
       #   same seatd/user setup, Hyprland from /usr/bin (0.53.3, hyprlang dialect)
 ```
 
-Inside `tests/ci/hyprland-ci.sh` (sketch; not written as product code here):
+Inside `tests/ci/hyprland-ci.sh` (implemented in the repo):
 
 ```bash
 pacman -Syu --noconfirm --needed hyprland kitty grim jq seatd mesa dbus ttf-dejavu

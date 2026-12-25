@@ -14,7 +14,7 @@ Bare `hypranium` (or `hypranium serve`) runs the MCP stdio server instead.
 - [Conventions](#conventions): output, `--json`, errors, exit codes, captures, stdin, shared flags, bounds
 - Observation (work in read-only mode): [desktop](#desktop), [window_layout](#window_layout), [screenshot](#screenshot), [zoom](#zoom), [region_changed](#region_changed), [frame_diff](#frame_diff), [text_find](#text_find), [ui](#ui), [ui_find](#ui_find), [marks](#marks), [binds](#binds), [wait_for](#wait_for), [assert_state](#assert_state)
 - Acting (exit 3 under HYPRANIUM_READONLY): [pointer](#pointer), [keyboard](#keyboard), [click_ui](#click_ui), [file_picker](#file_picker), [hypr](#hypr), [launch](#launch), [use_bind](#use_bind), [sequence](#sequence), [clipboard](#clipboard)
-- Owner (the human's tools, not the agent's): [doctor](#doctor), [init](#init), [stop](#stop), [journal](#journal), [replay](#replay), [skill](#skill), [a11y](#a11y), [browser](#browser), [serve and --version](#serve-and---version)
+- User-only (the human's tools, not the agent's): [doctor](#doctor), [init](#init), [stop](#stop), [journal](#journal), [replay](#replay), [skill](#skill), [a11y](#a11y), [browser](#browser), [serve and --version](#serve-and---version)
 
 ## Conventions
 
@@ -108,7 +108,7 @@ session gets no rule.
 **Trust layers stay in the environment.** HYPRANIUM_READONLY, HYPRANIUM_CONFINE,
 HYPRANIUM_AUTH_GUARD, HYPRANIUM_STRICT, HYPRANIUM_MARK, HYPRANIUM_JOURNAL,
 HYPRANIUM_DRYRUN, HYPRANIUM_BACKGROUND, HYPRANIUM_AGENT_WORKSPACES and
-HYPRANIUM_AGENT_FILL are the owner's settings; no flag changes them.
+HYPRANIUM_AGENT_FILL are the user's settings; no flag changes them.
 
 **The seat.** HYPRANIUM_SEAT names the wl_seat the virtual pointer and keyboard
 are created on when a compositor advertises several (unset: its default seat;
@@ -367,7 +367,7 @@ SUPER+F  lua  "scratchpad"
 
 Exit codes: 0, 1.
 
-Notes: this is how the owner drives the desktop; run one with `use_bind`.
+Notes: this is how the user drives the desktop; run one with `use_bind`.
 An action of `lua` is a bind in a Lua Hyprland config that nothing can
 run from outside: read its description and do the same thing with `hypr` or
 `launch`. `keyboard key super+...` never triggers these binds: its keys go
@@ -1022,7 +1022,7 @@ Exit codes: 0; 1 (no such bind, or a `lua` bind, with the explanation); 3
 because a bind runs an arbitrary compositor action that cannot be scoped to
 a window).
 
-Notes: the only reliable way to run the owner's launchers, scratchpads and
+Notes: the only reliable way to run the user's launchers, scratchpads and
 layout shortcuts, because synthetic keypresses never reach Hyprland's bind
 matcher. After a launcher bind, `wait_for layer_open --match <namespace>`,
 then drive the launcher with `keyboard` and no `--window`. A `lua` bind cannot
@@ -1117,8 +1117,8 @@ hypranium clipboard read
 hypranium clipboard write TEXT|-
 ```
 
-Plus `--dry-run` (write), `--json`. Exists only when the owner set
-HYPRANIUM_CLIPBOARD=1, and never in read-only mode.
+Plus `--dry-run` (write), `--json`. Exists only when HYPRANIUM_CLIPBOARD=1,
+and never in read-only mode.
 
 Output: `read` prints the text (`(clipboard is empty)` when empty, truncated
 at 100,000 characters with a `[truncated, N chars total]` tail); `write`
@@ -1169,7 +1169,7 @@ hypranium init [--yes] [--skill]
 
 Detects MCP clients, registers hypranium (asking first; `--yes` answers yes to
 the client questions), asks whether to install the agent skill (`--skill`
-installs it without asking; `--yes` alone skips it), then runs `doctor`. Owner-only;
+installs it without asking; `--yes` alone skips it), then runs `doctor`. User-only;
 never prompts when stdin is not a terminal.
 
 ## stop
@@ -1180,7 +1180,7 @@ hypranium stop
 
 Signals a running server to shut down gracefully, releasing any held pointer
 button and clearing the activity beacon. Prints `stopped hypranium (pid N)`.
-The owner's panic bind; the agent does not run it.
+The user's panic bind; the agent does not run it.
 
 ## a11y
 
@@ -1197,7 +1197,7 @@ HYPRANIUM_READONLY. Chrome builds a tree only with both this switch (or
 `ACCESSIBILITY_ENABLED=1` in its environment) and
 `--force-renderer-accessibility` in its flags file, after a restart; either
 one alone gives none. Qt 6 apps pick the switch up while running. It
-changes every app in the user's session, so it is the owner's verb: tell the
+changes every app in the user's session, so it is the user's verb: tell the
 user to run it, and do not run `on` or `off` yourself.
 
 ## journal
@@ -1210,7 +1210,7 @@ Reads the HYPRANIUM_JOURNAL record: one line per tool call with `act` or
 `observe`, refusals with the guard's own message, and a summary line
 (`312 actions (0 dry), 604 observations, 1 refused by a trust layer, 0 errors`).
 `--acts` actions only, `--refused` what the guards stopped, `-n` tails, `-v`
-includes each result. The owner's audit; the agent does not run it.
+includes each result. The user's audit; the agent does not run it.
 
 ## replay
 
@@ -1220,7 +1220,7 @@ hypranium replay [PATH] [--execute] [--from N] [--to N] [--speed F] [--max-gap S
 
 Re-issues a journal's actions through the same tool functions and the same
 guards. Prints the plan and stops unless `--execute`; requires `--yes` when
-stdin is not a terminal. Owner-only.
+stdin is not a terminal. User-only.
 
 ## skill
 
@@ -1233,7 +1233,7 @@ hypranium skill uninstall
 `path` prints where the packaged skill lives; `install` copies it to
 `~/.agents/skills/hypranium` and links it into each agent's skill directory
 (`--agent` to pick, `--copy` for filesystems without symlinks); `uninstall`
-removes those. Owner-only.
+removes those. User-only.
 
 ## browser
 
@@ -1244,7 +1244,7 @@ hypranium browser install | uninstall | status
 The optional Chrome extension bridge (the hypruse-browser extension): `install`
 writes Chrome's native-messaging manifest, `uninstall` removes it, `status`
 connects to a running browser and reports the bridge. `browser-host` is what
-Chrome starts; never run it yourself. Owner-only, like `a11y`.
+Chrome starts; never run it yourself. User-only, like `a11y`.
 
 ## MCP-only tools
 

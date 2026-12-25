@@ -12,7 +12,7 @@ print how they did it (recipe 9).
 
 1. [Fill a GTK form by control name](#1-fill-a-gtk-form-by-control-name)
 2. [Click a small control with the zoom loop](#2-click-a-small-control-with-the-zoom-loop)
-3. [Drive the owner's launcher with binds, use_bind and wait_for](#3-drive-the-owners-launcher-with-binds-use_bind-and-wait_for)
+3. [Drive the user's launcher with binds, use_bind and wait_for](#3-drive-the-users-launcher-with-binds-use_bind-and-wait_for)
 4. [A click, type, enter micro-plan with sequence](#4-a-click-type-enter-micro-plan-with-sequence)
 5. [Read a form's state after typing with --then ui](#5-read-a-forms-state-after-typing-with---then-ui)
 6. [Handle a refusal (exit 3) correctly](#6-handle-a-refusal-exit-3-correctly)
@@ -126,9 +126,9 @@ click is refused with a fresh capture to read the point from. If the click
 missed, zoom once more at the corrected point; after two misses, stop and
 ask.
 
-## 3. Drive the owner's launcher with binds, use_bind and wait_for
+## 3. Drive the user's launcher with binds, use_bind and wait_for
 
-Goal: start `btop` the way the owner does, through their launcher.
+Goal: start `btop` the way the user does, through their launcher.
 
 ```bash
 hypranium binds
@@ -251,7 +251,7 @@ verification, not `ui`.
 
 ## 6. Handle a refusal (exit 3) correctly
 
-The owner set `HYPRANIUM_CONFINE=class:firefox,kitty`. The task drifts toward
+The user set `HYPRANIUM_CONFINE=class:firefox,kitty`. The task drifts toward
 a Signal window:
 
 ```bash
@@ -266,7 +266,7 @@ Correct handling, in order:
 2. Do not route around it: not `pointer click` into the window followed by
    `keyboard type` without `--window`, not `use_bind`, not `--allow-auth`.
    Every one of those is a different guard saying the same thing, or a
-   guard the owner deliberately set.
+   guard the user deliberately set.
 3. Report the reason verbatim to the user and what you did not do: "hypranium
    refused to type into the Signal window because it is outside the
    confinement scope (class:firefox,kitty). I sent nothing. Widen
@@ -291,7 +291,7 @@ esac
 ```
 
 Exit 3 is also what every acting verb returns under HYPRANIUM_READONLY: the
-owner chose observation only, so narrate what you see and what you would do.
+user chose observation only, so narrate what you see and what you would do.
 
 A background refusal is the exception that names its own way forward. Its
 text ends `so it cannot be done in the background:` and then what works:
@@ -353,7 +353,7 @@ little or nothing. Fall back to `screenshot --window`, `zoom`, `pointer`
 hold what you need under `ui --all` or a `--name` filter. A huge tree says
 it stopped after reading 6000 elements, and `--name` reads the same ones,
 so it does not get further. `busctl` missing or no AT-SPI bus reads as
-`accessibility read failed: ...`; tell the owner.
+`accessibility read failed: ...`; tell the user.
 
 **Ambiguous names (exit 4).** `click_ui` lists the candidates in `ui` line
 form. Pick one with `--index I` (0-based into that list), use a more
@@ -401,7 +401,7 @@ current addresses`: window addresses are heap pointers and die with the
 window. Re-read `desktop`; never reuse an address from an earlier task.
 
 **Dry run.** Results that open with `DRY RUN, nothing was delivered: would
-...` mean the owner set HYPRANIUM_DRYRUN (or you passed `--dry-run`). The
+...` mean HYPRANIUM_DRYRUN is set (or you passed `--dry-run`). The
 screen will not change; report the plan instead of retrying.
 
 

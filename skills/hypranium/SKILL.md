@@ -4,8 +4,8 @@ description: >
   Sees and drives a Hyprland (Wayland) desktop through the hypranium CLI:
   lists windows and workspaces, focuses, moves, closes and launches apps over
   IPC, takes screenshots and zooms, reads GTK/Qt controls by name from the
-  accessibility tree and clicks them, types text, presses shortcuts, runs the
-  owner's keybinds, waits for compositor events, reads the clipboard. Use it
+  accessibility tree and clicks them, types text, presses shortcuts, runs
+  Hyprland keybinds, waits for compositor events, reads the clipboard. Use it
   whenever a task needs to look at the screen, operate a GUI application, or
   manage windows or workspaces on Hyprland (including Omarchy): "open X",
   "click the Y button", "what is on my screen", "switch to workspace 3",
@@ -13,7 +13,7 @@ description: >
   the terminal". Not for editing Hyprland or Omarchy config files (use the
   omarchy skill), and not for web pages when a browser tool is available.
 license: MIT
-compatibility: Linux with a running Hyprland session and the hypranium CLI on PATH (AUR hypranium, uv tool install hypranium, or pipx install hypranium). Needs grim and wtype; ui, marks and click_ui need an AT-SPI bus; marks needs imagemagick; text_find needs tesseract-ocr.
+compatibility: Linux with a running Hyprland session and the hypranium CLI on PATH (installed from a checkout with `uv tool install .`, or from PyPI/AUR once published). Needs grim and wtype; ui, marks and click_ui need an AT-SPI bus; marks needs imagemagick; text_find needs tesseract-ocr.
 allowed-tools: Bash(hypranium doctor:*) Bash(hypranium desktop:*) Bash(hypranium window_layout:*) Bash(hypranium screenshot:*) Bash(hypranium zoom:*) Bash(hypranium region_changed:*) Bash(hypranium frame_diff:*) Bash(hypranium text_find:*) Bash(hypranium ui:*) Bash(hypranium ui_find:*) Bash(hypranium marks:*) Bash(hypranium binds:*) Bash(hypranium wait_for:*) Bash(hypranium wait-for:*) Bash(hypranium assert_state:*) Bash(hypranium --help) Read
 metadata:
   author: emilegend450
@@ -27,7 +27,7 @@ Every verb is `hypranium <verb> [args]`. `hypranium --help` lists every verb and
 `hypranium <verb> [<action>] --help` is the ground truth for its flags; read it
 before guessing. Observation verbs print one plain line per fact; acting verbs print
 one result line and exit 0 only when the action was delivered. The same
-tools exist as an MCP server (`claude mcp add -s user hypranium -- uvx
+tools exist as an MCP server (`claude mcp add -s user hypranium --
 hypranium`); this CLI is for agents that run shell commands.
 
 By default hypranium works on its own private nested Hyprland desktop
@@ -95,7 +95,7 @@ By default, an action on any window the human is not in runs in the
 background: their cursor, keyboard focus and workspace stay where they are.
 
 - `launch` with no `--workspace` opens the app on one of the agent's own
-  workspaces (99 down to 90 unless the owner set HYPRANIUM_AGENT_WORKSPACES),
+  workspaces (99 down to 90 unless HYPRANIUM_AGENT_WORKSPACES says otherwise),
   out of the human's sight. Do your work there.
 - `click_ui NAME --window ADDR` presses the control through the
   accessibility tree, and `keyboard ... --window ADDR` types into the
@@ -191,7 +191,7 @@ Read the file a capture prints to see it.
   keystrokes land in the intended app. The single exception: a launcher
   opened with `use_bind` holds the keyboard grab and is not a window, so
   type into it with no `--window`, and press esc to leave it.
-- `clipboard` exists only when the owner set HYPRANIUM_CLIPBOARD=1, because
+- `clipboard` exists only when HYPRANIUM_CLIPBOARD=1, because
   clipboards hold passwords. Never quote its contents into a report.
 - `--dry-run` rehearses: every guard runs, nothing is delivered, and the
   result says so. Do not retry a dry run because "it did not work".
@@ -254,8 +254,8 @@ file. `hypranium doctor` names the open windows that still have no tree.
 - `references/verbs.md`: every verb, flag, output shape and exit code. Read
   it when a call errors or you need a flag not shown above.
 - `references/recipes.md`: worked flows (launch and fill a form, the zoom
-  loop, driving the owner's launcher, a sequence micro-plan, reading a form
+  loop, driving the user's launcher, a sequence micro-plan, reading a form
   back, handling a refusal, finding a window on another workspace) and
   troubleshooting.
 - `hypranium journal`, `hypranium replay`, `hypranium stop`, `hypranium init`,
-  `hypranium skill`: the owner's tools. You do not run them.
+  `hypranium skill`: the user's tools. You do not run them.

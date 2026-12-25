@@ -10,7 +10,7 @@ Apps started with `app_launch` get their accessibility tree on: a Chromium-based
 
 ## Goals
 
-- One repository that gives an agent deskwright-grade control of a Hyprland desktop.
+- One repository that gives an agent deep control of a Hyprland desktop.
 - Semantic-first: read the UI by name, act on widgets, verify the result - pixels only as fallback.
 - Background-safe: the agent works on its own workspaces or nested desktop without stealing the human's cursor, focus or workspace.
 - Stock Hyprland: no compositor plugin, no root, no ydotool daemon, no portal dependency.
@@ -19,32 +19,43 @@ Apps started with `app_launch` get their accessibility tree on: a Chromium-based
 
 ## Lineage and licenses
 
-| Source | License | What we take |
+| Source | License | Relationship |
 |---|---|---|
-| [IlyasKhallouki/hypruse](https://github.com/IlyasKhallouki/hypruse) | MIT | Base architecture, Hyprland IPC layer, input, a11y, background mode, trust layers, journal |
-| [tristanmuzzu/deskwright](https://github.com/tristanmuzzu/deskwright) | Apache-2.0 | Semantic interaction discipline, OCR, browser tools, nested-desktop concept, handoff (v2) |
-| [Niklas-Ehrenfried/wayland_computer_use_mcp](https://github.com/Niklas-Ehrenfried/wayland_computer_use_mcp) | MIT | Nested/blackbox compositor isolation reference |
-| [connorhet/hypruse](https://github.com/connorhet/hypruse) | MIT | Browser bridge, Electron support, benchmark suite |
-| [joaoptpsa/hypruse](https://github.com/joaoptpsa/hypruse) | MIT | Disabled-file kill switch |
+| [IlyasKhallouki/hypruse](https://github.com/IlyasKhallouki/hypruse) | MIT | Base project (0.17.0): architecture, Hyprland IPC layer, input, accessibility, background mode, trust layers, journal |
+| [tristanmuzzu/deskwright](https://github.com/tristanmuzzu/deskwright) | Apache-2.0 | OCR (`text_find`), CDP client and frame analysis ports; semantic interaction and nested-desktop design reference |
+| [Niklas-Ehrenfried/wayland_computer_use_mcp](https://github.com/Niklas-Ehrenfried/wayland_computer_use_mcp) | MIT | Nested compositor isolation reference (private runtime dir, session bus, accessibility bus) |
+| [connorhet/hypruse](https://github.com/connorhet/hypruse) | MIT | Browser bridge and Chromium/Electron detection ported from this fork |
+| [nyrda/hyprmasq](https://github.com/nyrda/hyprmasq) | MIT | Shot-id transform tracking and moved-target check reference |
+| [joaoptpsa/hypruse](https://github.com/joaoptpsa/hypruse) | MIT | Design reference (disabled-file kill switch; not adopted) |
+| [artyom08-dev/hypruse](https://github.com/artyom08-dev/hypruse) | MIT | Design reference (animated overlay; not adopted) |
 | [berker-z/hyprhands](https://github.com/berker-z/hyprhands) | MIT | Design reference (per-app memory, route ladder) |
 
-Apache-2.0 notices are kept on any ported deskwright file. This project is MIT.
+Portions ported from MIT and Apache-2.0 projects keep their notices in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Hypranium itself is MIT
+([LICENSE](LICENSE)).
 
 ## Status
 
-The hypruse 0.17.0 base is imported and renamed to hypranium (MIT - see
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)) and every milestone has
-landed: M1 foundation (PRD tool names, activity indicator, Waybar module),
-M2 nested agent-owned desktop (`session.py`, `desktop_resize`,
-`session_status`), M3 semantic guards and OCR (`text_find`, `assert_state`,
-`ui_find`), M4 browser bridge and CDP (`browser_act`, `browser_eval`), M5
-recording and misc tools (`screen_record`, `frame_diff`, `file_picker`,
-`region_changed`, `window_layout`). What has not happened yet is the switch
-to a real Hyprland session, so tests run against fakes, with the nested
-desktop as the next test path;
-[docs/LIVE_TEST_CHECKLIST.md](docs/LIVE_TEST_CHECKLIST.md) lists what to
-verify afterwards and [docs/TOOL_SURFACE.md](docs/TOOL_SURFACE.md) maps the
-registered tools to the PRD's table. The plan lives in [docs/PRD.md](docs/PRD.md).
+Version 0.1.0 is feature-complete for the scope in [docs/PRD.md](docs/PRD.md):
+the hypruse base renamed to `hypranium`, nested agent-owned desktop,
+semantic guards and OCR, browser bridge and CDP, recording and frame
+analysis, file picker, and the live-desktop activity indicator.
+
+**Testing is currently in progress.** Current test environment:
+**Ubuntu 26.04.1 LTS** (kernel 7.0.0-56-generic) with **Hyprland 0.53.3**
+(`hyprland` package 0.53.3+ds-4, hyprlang config dialect), Python 3.14.4.
+So far this environment has exercised live, `nested-window` and parked
+hidden `nested` modes; the trust-layer matrix; OCR, recording, file chooser
+and `click_ui`; the indicator and panic stop; Chromium accessibility; plus
+the offline suite and the headless-compositor CI smoke. The manual checklist
+and what it covers are in [docs/LIVE_TEST_CHECKLIST.md](docs/LIVE_TEST_CHECKLIST.md);
+[docs/TOOL_SURFACE.md](docs/TOOL_SURFACE.md) maps the registered MCP tools
+and CLI verbs to the PRD.
+
+Not yet verified live: driving a real signed-in browser through the
+`hypruse-browser` extension (`browser status` was checked without the
+extension installed), and the Lua config path on Hyprland 0.57+. Nested
+hidden mode requires Hyprland installed on the host.
 
 ## Install
 
@@ -86,6 +97,10 @@ attaches to the desktop you are looking at instead. On a multi-seat
 compositor, `HYPRANIUM_SEAT` names the seat the virtual pointer and keyboard
 are created on (unset: the compositor's default seat; the old `HYPRUSE_SEAT`
 is still accepted).
+
+See [docs/PRD.md](docs/PRD.md) for design and scope, and
+[skills/hypranium/SKILL.md](skills/hypranium/SKILL.md) for the
+agent-facing skill.
 
 ## Waybar
 
